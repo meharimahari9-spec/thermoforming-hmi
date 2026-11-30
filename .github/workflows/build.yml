@@ -33,7 +33,7 @@ jobs:
       - name: Install Cordova CLI
         run: npm install -g cordova
 
-      - name: Create Cordova project and add HMI
+      - name: Create Cordova project and configure Arduino USB + Icon
         run: |
           cordova create app com.thermoforming.hmi "Thermoforming HMI"
           rm -rf app/www/*
@@ -41,14 +41,142 @@ jobs:
           if [ -d "css" ]; then cp -r css app/www/; fi
           if [ -d "js" ]; then cp -r js app/www/; fi
           if [ -d "img" ]; then cp -r img app/www/; fi
-          if [ -f "app/www/index.html" ]; then
-            echo "index.html found"
+          
+          # Find any png image for icon if icon.png is not explicitly named
+          if [ -f "icon.png" ]; then
+            cp icon.png app/icon.png
+          elif [ -f "logo.png" ]; then
+            cp logo.png app/icon.png
           else
+            FIRST_PNG=$(ls *.png 2>/dev/null | head -n 1)
+            if [ -n "$FIRST_PNG" ]; then cp "$FIRST_PNG" app/icon.png; fi
+          fi
+
+          if [ ! -f "app/www/index.html" ]; then
             FIRST_HTML=$(ls app/www/*.html | head -n 1)
             cp "$FIRST_HTML" app/www/index.html
           fi
+
+          cat << 'EOF' > app/www/usb-bridge.js
+          (function () {
+            var deviceReadyPromise = new Promise(function (resolve) {
+              document.addEventListener('deviceready', resolve, false);
+            });
+
+            // Make navigator.serial available immediately even before deviceready finishes
+            navigator.serial = {
+              requestPort: function () {
+                return deviceReadyPromise.then(function () {
+                  return new Promise(function (resolve, reject) {
+                    if (!window.serial) {
+                      alert("USB Serial plugin not loaded!");
+                      return reject(new Error("No serial plugin"));
+                    }
+                    window.serial.requestPermission(function () {
+                      resolve({
+                        open: function (opts) {
+                          return new Promise(function (res, rej) {
+                            var rate = (opts && opts.baudRate) ? opts.baudRate : 115200;
+                            window.serial.open({
+                              baudRate: rate,
+                              dataBits: 8,
+                              stopBits: 1,
+                              parity: 0
+                            }, res, function (err) {
+                              alert("Port Open Error: " + err);
+                              rej(err);
+                            });
+                          });
+                        },
+                        readable: {
+                          getReader: function () {
+                            var queue = [], waiter = null, closed = false;
+                            window.serial.registerReadCallback(function (data) {
+                              var bytes = new Uint8Array(data);
+                              if (waiter) { var w = waiter; waiter = null; w({ value: bytes, done: false }); }
+                              else { queue.push(bytes); }
+                            });
+                            return {
+                              read: function () {
+                                if (closed) return Promise.resolve({ value: undefined, done: true });
+                                if (queue.length > 0) return Promise.resolve({ value: queue.shift(), done: false });
+                                return new Promise(function (res) { waiter = res; });
+                              },
+                              releaseLock: function () {},
+                              cancel: function () { closed = true; return Promise.resolve(); }
+                            };
+                          }
+                        },
+                        writable: {
+                          getWriter: function () {
+                            return {
+                              write: function (chunk) {
+                                return new Promise(function (res, rej) {
+                                  if (typeof chunk === 'string') {
+                                    window.serial.write(chunk, res, rej);
+                                  } else {
+                                    var hex = Array.from(new Uint8Array(chunk)).map(function (b) {
+                                      return ('0' + b.toString(16)).slice(-2);
+                                    }).join('');
+                                    window.serial.writeHex(hex, res, rej);
+                                  }
+                                });
+                              },
+                              releaseLock: function () {}
+                            };
+                          }
+                        },
+                        close: function () {
+                          return new Promise(function (res) { window.serial.close(res, res); });
+                        }
+                      });
+                    }, function (err) {
+                      alert("USB Permission Denied: " + err);
+                      reject(err);
+                    });
+                  });
+                });
+              },
+              getPorts: function () { return Promise.resolve([]); }
+            };
+          })();
+          EOF
+
+          python3 -c '
+          import os
+          with open("app/www/index.html", "r", encoding="utf-8") as f:
+              html = f.read()
+          inject = "<script src=\"cordova.js\"></script>\n<script src=\"usb-bridge.js\"></script>"
+          if "<head>" in html:
+              html = html.replace("<head>", "<head>\n" + inject, 1)
+          else:
+              html = inject + "\n" + html
+          with open("app/www/index.html", "w", encoding="utf-8") as f:
+              f.write(html)
+
+          with open("app/config.xml", "r", encoding="utf-8") as f:
+              xml = f.read()
+          xml = xml.replace("xmlns:cdv=\"http://apache.org\"", "xmlns:cdv=\"http://apache.org\" xmlns:android=\"http://android.com\"")
+          extra = """
+              <access origin="*" />
+              <allow-navigation href="*" />
+              <platform name="android">
+                  <uses-feature android:name="android.hardware.usb.host" />
+                  <edit-config file="app/src/main/AndroidManifest.xml" mode="merge" target="/manifest/application">
+                      <application android:usesCleartextTraffic="true" />
+                  </edit-config>
+          """
+          if os.path.exists("app/icon.png"):
+              extra += "        <icon src=\"icon.png\" />\n"
+          extra += "    </platform>\n</widget>"
+          xml = xml.replace("</widget>", extra)
+          with open("app/config.xml", "w", encoding="utf-8") as f:
+              f.write(xml)
+          '
+
           cd app
           cordova platform add android
+          cordova plugin add cordovarduino
 
       - name: Build debug APK
         run: |

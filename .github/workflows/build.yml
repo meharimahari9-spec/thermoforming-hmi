@@ -96,7 +96,7 @@ jobs:
             <allow-intent href="*" />
             <preference name="Orientation" value="landscape" />
             <preference name="Fullscreen" value="true" />
-            <preference name="android-minSdkVersion" value="24" />
+            <preference name="android-minSdkVersion" value="26" />
           </widget>
           EOF
 
@@ -108,6 +108,20 @@ jobs:
         run: |
           cordova platform add android@13
           cordova plugin add https://github.com/xseignard/cordovarduino.git
+
+      - name: Patch USB plugin for modern Android
+        working-directory: app
+        run: |
+          FILES=$(grep -rl "UsbManager" plugins platforms/android/app/src/main/java --include=*.java || true)
+          echo "Files to patch: $FILES"
+          for f in $FILES; do
+            echo "=== BEFORE: $f"
+            grep -n "registerReceiver\|PendingIntent" "$f" || true
+            sed -i -E 's/(PendingIntent\.getBroadcast\([^;]*), 0\)/\1, 33554432)/' "$f"
+            sed -i -E 's/(registerReceiver\([^,;]+, *[^,;]+)\)/\1, 4)/' "$f"
+            echo "=== AFTER: $f"
+            grep -n "registerReceiver\|PendingIntent" "$f" || true
+          done
 
       - name: Build debug APK
         working-directory: app

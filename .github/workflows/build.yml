@@ -175,7 +175,7 @@ jobs:
 
           cd app
           cordova platform add android
-          cordova plugin add https://github.com || cordova plugin add cordova-plugin-usb-serial
+          cordova plugin add cordova-plugin-usbserial
 
       - name: Patch Android Gradle & Manifest for modern SDK
         run: |

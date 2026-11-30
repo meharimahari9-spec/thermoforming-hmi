@@ -1,1 +1,16 @@
-
+<?xml version="1.0" encoding="UTF-8"?>
+<widget id="com.gear.thermoforming" version="5.0.0"
+        xmlns="http://www.w3.org/ns/widgets"
+        xmlns:cdv="http://cordova.apache.org/ns/1.0">
+  <name>Thermoforming HMI</name>
+  <description>Thermoforming machine control HMI</description>
+  <content src="index.html" />
+  <access origin="*" />
+  <allow-intent href="*" />
+  <preference name="Orientation" value="landscape" />
+  <preference name="Fullscreen" value="true" />
+  <preference name="android-minSdkVersion" value="24" />
+  <platform name="android">
+    <allow-intent href="market:*" />
+  </platform>
+</widget>

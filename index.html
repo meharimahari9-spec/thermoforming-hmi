@@ -170,22 +170,22 @@ button.chip{color:var(--tx)} button.chip b{color:var(--yel)}
 <script>
 const $=id=>document.getElementById(id);
 /* ---------- saved data ---------- */
-let S={cycles:0,total:0,pcs:6,temp:180,vac:10,fan:30,target:0,runCycles:0,timeSource:'HMI'};
+let S={cycles:0,total:0,pcs:6,temp:180,vac:10,fan:30,target:0,runCycles:0,timeSource:'HMI',mode:''};
 try{Object.assign(S,JSON.parse(localStorage.getItem('hmi')||'{}'))}catch(e){}
 function save(){try{localStorage.setItem('hmi',JSON.stringify(S))}catch(e){}
  $('cyc').textContent=S.cycles;if(window.lastPart)lastPart();$('tot').textContent=S.target?S.total+' / '+S.target:S.total;$('pcsChipV').textContent=S.pcs;
  $('tempSp').textContent=S.temp;$('vacT').textContent=S.vac;$('fanT').textContent=S.fan}
 
 /* ---------- operating mode ---------- */
-let selectedMode='';
+let selectedMode=S.mode||'';let modeSynced=false;
 let controllerMayRun=false;
 function modeName(){return selectedMode==='DRYRUN'?'DRY RUN':selectedMode==='PRODUCTION'?'PRODUCTION':'SELECT'}
 function updateModeChip(){
  $('modeTxt').textContent=modeName();
- $('modeChip').disabled=running||controllerMayRun||fault;
+ $('modeChip').disabled=running||controllerMayRun;
 }
 function modeDialog(){
- if(running||controllerMayRun||fault)return;
+ if(running||controllerMayRun)return;
  open(`<h3>Select operating mode</h3>
  <p>Choose the mode before starting. Mode cannot be changed while the controller is running.</p>
  <div class="acts"><button id="mdry" class="ok">DRY RUN</button><button id="mprod" class="pri">PRODUCTION</button></div>
@@ -195,8 +195,8 @@ function modeDialog(){
  $('mcancel').onclick=close;
 }
 function selectMode(mode){
- if(running||controllerMayRun||fault)return;
- selectedMode=mode;
+ if(running||controllerMayRun)return;
+ selectedMode=mode;S.mode=mode;save();
  if(live&&usb)send('MODE,'+mode);
  updateModeChip();close();
  $('msg').style.display='block';$('msg').style.background='#164c3d';
@@ -207,7 +207,7 @@ function selectMode(mode){
 function onCycleComplete(){S.cycles++;S.total+=S.pcs;save()}
 
 /* ---------- sequence ---------- */
-const OUTS=['CLAMP_SOL','HEATER_MOVE_IN','HEATER_MOVE_OUT','MOLD_DOWN_SOL','MOLD_UP_SOL','VACUUM_PUMP','VACUUM_SOL','RELEASE_SOL','PLUG_SOL','MOTOR_RELAY'];
+const OUTS=['CLAMP_SOL','HEATER_MOVE_IN','HEATER_MOVE_OUT','MOLD_DOWN_SOL','MOLD_UP_SOL','VACUUM_PUMP','VACUUM_SOL','PLUG_SOL','RELEASE_SOL','MOTOR_RELAY'];
 const STEPS=[
  {n:'Clamp sheet',   ms:()=>1200, clamp:1,           o:['CLAMP_SOL']},
  {n:'Heater in',     ms:()=>1500, clamp:1,heater:1,hot:1,o:['CLAMP_SOL','HEATER_MOVE_IN']},
@@ -336,11 +336,11 @@ $('bSet').onclick=()=>{if(running||controllerMayRun)return;open(`<h3>Settings</h
  $('s').onclick=()=>{S.temp=dpVal('temp');S.vac=dpVal('vac');S.fan=dpVal('fan');S.runCycles=dpVal('rc');S.target=dpVal('tg');save();cycShow();if(live)sendCfg();close()}};
 $('bOff').onclick=()=>{open(`<h3>Shut down the HMI?</h3><p>HMI shutdown does not replace the machine's physical E-STOP. Stop the machine safely before closing.</p>
  <div class="acts"><button id="c">Cancel</button><button class="pri" id="y">Shut down</button></div>`);
- $('c').onclick=close;$('y').onclick=()=>{if(navigator.app&&navigator.app.exitApp)navigator.app.exitApp();close()}};
+ $('c').onclick=close;$('y').onclick=()=>{send('SHUTDOWN_CONFIRM');if(navigator.app&&navigator.app.exitApp)navigator.app.exitApp();close()}};
 
 /* ---------- USB (cordovarduino) <-> Arduino Mega ----------
    HMI -> Mega : MODE,DRYRUN | MODE,PRODUCTION | START | STOP | ESTOP | CFG,<forming s>,<cooling s>,<target pieces>,<pieces/cycle> | COUNTRESET
-   Mega -> HMI : P,<cycles>,<target>,<pieces/cycle>,<total pieces>,<forming s>,<cooling s>,<mode>
+   Mega -> HMI : P,<cycles>,<target>,<pieces/cycle>,<total pieces>,<forming s>,<cooling s>
                  S,<state>,<outputMask>,<heaterReady>,<faultCode> (every 200 ms)
                  E,CYCLE | E,TARGET
    IMPORTANT: Mega firmware must implement MODE commands and DRY RUN timer
@@ -361,16 +361,12 @@ function gotLine(l){
   lastRx=Date.now();
   const cy=Math.max(0,+p[1]||0),tg=Math.max(0,+p[2]||0),pc=Math.max(1,+p[3]||S.pcs);
   const total=Math.max(0,+p[4]||0),vac=Math.max(1,+p[5]||S.vac),fan=Math.max(1,+p[6]||S.fan);
-  if(p[7]==='DRYRUN'||p[7]==='PRODUCTION'){selectedMode=p[7];updateModeChip()}
   if(S.cycles!==cy||S.target!==tg||S.pcs!==pc||S.total!==total||S.vac!==vac||S.fan!==fan){
    S.cycles=cy;S.target=tg;S.pcs=pc;S.total=total;S.vac=vac;S.fan=fan;save();cycShow();
   }
  }
  else if(p[0]==='S'&&p.length>=5){lastRx=Date.now();mach={st:+p[1],out:+p[2],tr:+p[3],fault:+p[4]};applyLive()}
- else if(p[0]==='E'&&p[1]==='BOOT'){lastRx=Date.now()}
- else if(p[0]==='E'&&p[1]==='MODE'&&(p[2]==='DRYRUN'||p[2]==='PRODUCTION')){
-  selectedMode=p[2];updateModeChip();lastRx=Date.now();
- }
+ else if(p[0]==='E'&&p[1]==='BOOT'){lastRx=Date.now();modeSynced=false}
  else if(p[0]==='E'&&p[1]==='FAULT'&&p.length>=3){mach.fault=+p[2];lastRx=Date.now()}
  else if(p[0]==='E'&&p[1]==='TARGET'){
   autoRun=false;wantStart=false;running=false;controllerMayRun=false;targetDone();lastRx=Date.now();
@@ -387,6 +383,7 @@ function gotLine(l){
 function applyLive(){
  if(Date.now()<holdUntil)return;
  live=true;
+ if(!modeSynced&&selectedMode&&!running){send('MODE,'+selectedMode);modeSynced=true}
  $('tempSim').style.display='none';$('tempLive').style.display='';
  $('tempLiveV').textContent=mach.tr?'READY':'WARMING';$('tempLiveV').style.color=mach.tr?'var(--go)':'#ff7a59';
  $('usbDot').style.background='var(--go)';
@@ -421,7 +418,7 @@ function applyLive(){
 }
 setInterval(()=>{
  if(live&&Date.now()-lastRx>2500){
-  live=false;
+  live=false;modeSynced=false;
   // Do not assume the machine stopped when USB is lost. Keep controls locked;
   // controller continues its own sequence. Reconnect/status resolves actual state.
   $('tempSim').style.display='';$('tempLive').style.display='none';$('usbDot').style.background='var(--red)';

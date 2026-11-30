@@ -20,6 +20,11 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
+      - name: Set up Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
       - name: Set up Node.js 20
         uses: actions/setup-node@v4
         with:
@@ -174,10 +179,10 @@ jobs:
           '
 
           cd app
-          cordova platform add android@12.0.1
+          cordova platform add android@13.0.0
           cordova plugin add cordova-plugin-usbserial
 
-      - name: Patch Android Gradle & Manifest for SDK compatibility
+      - name: Patch Android Gradle & Manifest
         run: |
           python3 -c '
           import glob, os
@@ -201,7 +206,7 @@ jobs:
       - name: Build debug APK
         run: |
           cd app
-          cordova build android -- --warning-mode=none
+          cordova build android
 
       - name: Upload APK
         uses: actions/upload-artifact@v4

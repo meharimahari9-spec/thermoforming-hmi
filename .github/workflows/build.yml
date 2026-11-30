@@ -174,10 +174,10 @@ jobs:
           '
 
           cd app
-          cordova platform add android
+          cordova platform add android@12.0.1
           cordova plugin add cordova-plugin-usbserial
 
-      - name: Patch Android Gradle & Manifest for modern SDK
+      - name: Patch Android Gradle & Manifest for SDK compatibility
         run: |
           python3 -c '
           import glob, os
@@ -201,7 +201,7 @@ jobs:
       - name: Build debug APK
         run: |
           cd app
-          cordova build android
+          cordova build android -- --warning-mode=none
 
       - name: Upload APK
         uses: actions/upload-artifact@v4

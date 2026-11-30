@@ -13,22 +13,43 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Find Arduino sketch
+        id: find
+        run: |
+          INO=$(find . -name '*.ino' | head -n 1)
+          if [ -z "$INO" ]; then
+            echo "found=false" >> "$GITHUB_OUTPUT"
+            echo "No .ino file in repo - skipping firmware build"
+          else
+            NAME=$(basename "$INO" .ino)
+            mkdir -p "build/sketch/$NAME"
+            cp "$INO" "build/sketch/$NAME/$NAME.ino"
+            echo "found=true" >> "$GITHUB_OUTPUT"
+            echo "dir=build/sketch/$NAME" >> "$GITHUB_OUTPUT"
+            echo "Using sketch: $INO"
+          fi
+
       - name: Install arduino-cli
+        if: steps.find.outputs.found == 'true'
         uses: arduino/setup-arduino-cli@v2
 
       - name: Install AVR core
+        if: steps.find.outputs.found == 'true'
         run: |
           arduino-cli core update-index
           arduino-cli core install arduino:avr
 
       - name: Compile for Mega 2560
+        if: steps.find.outputs.found == 'true'
         run: |
           arduino-cli compile \
             --fqbn arduino:avr:mega:cpu=atmega2560 \
             --output-dir build/firmware \
-            firmware/thermoforming
+            "${{ steps.find.outputs.dir }}"
 
-      - uses: actions/upload-artifact@v4
+      - name: Upload firmware
+        if: steps.find.outputs.found == 'true'
+        uses: actions/upload-artifact@v4
         with:
           name: mega-firmware
           path: build/firmware/*.hex

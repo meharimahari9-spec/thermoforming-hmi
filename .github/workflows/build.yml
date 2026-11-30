@@ -1,215 +1,65 @@
-name: Build APK
+name: Build HMI APK and Mega firmware
 
 on:
   push:
-    branches: [ main ]
+    branches: [main]
+  pull_request:
   workflow_dispatch:
 
 jobs:
-  build:
-    name: Build Thermoforming HMI APK
+  firmware:
+    name: Compile Arduino Mega sketch
     runs-on: ubuntu-latest
-
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Set up Java 17
-        uses: actions/setup-java@v4
-        with:
-          java-version: '17'
-          distribution: 'temurin'
+      - name: Install arduino-cli
+        uses: arduino/setup-arduino-cli@v2
 
-      - name: Set up Gradle 8.7
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.7'
-
-      - name: Set up Node.js 20
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-
-      - name: Install Android SDK packages
+      - name: Install AVR core
         run: |
-          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses || true
-          $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0"
+          arduino-cli core update-index
+          arduino-cli core install arduino:avr
 
-      - name: Install Cordova CLI
-        run: npm install -g cordova
-
-      - name: Create Cordova project and configure Arduino USB + Icon
+      - name: Compile for Mega 2560
         run: |
-          cordova create app com.thermoforming.hmi "Thermoforming HMI"
-          rm -rf app/www/*
-          cp -r *.html app/www/
-          if [ -d "css" ]; then cp -r css app/www/; fi
-          if [ -d "js" ]; then cp -r js app/www/; fi
-          if [ -d "img" ]; then cp -r img app/www/; fi
+          arduino-cli compile \
+            --fqbn arduino:avr:mega:cpu=atmega2560 \
+            --output-dir build/firmware \
+            firmware/thermoforming
 
-          if [ -f "icon.png" ]; then
-            cp icon.png app/icon.png
-          elif [ -f "logo.png" ]; then
-            cp logo.png app/icon.png
-          else
-            FIRST_PNG=$(ls *.png 2>/dev/null | head -n 1)
-            if [ -n "$FIRST_PNG" ]; then cp "$FIRST_PNG" app/icon.png; fi
-          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mega-firmware
+          path: build/firmware/*.hex
 
-          if [ ! -f "app/www/index.html" ]; then
-            FIRST_HTML=$(ls app/www/*.html | head -n 1)
-            cp "$FIRST_HTML" app/www/index.html
-          fi
+  apk:
+    name: Build Android HMI APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
 
-          cat << 'EOF' > app/www/usb-bridge.js
-          (function () {
-            var deviceReadyPromise = new Promise(function (resolve) {
-              document.addEventListener('deviceready', resolve, false);
-            });
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
 
-            navigator.serial = {
-              requestPort: function () {
-                return deviceReadyPromise.then(function () {
-                  return new Promise(function (resolve, reject) {
-                    var usb = window.serial || (window.cordova && window.cordova.plugins && window.cordova.plugins.usbSerial);
-                    if (!usb) {
-                      alert("USB Serial plugin not found!");
-                      return reject(new Error("No serial plugin"));
-                    }
-                    usb.requestPermission(function () {
-                      resolve({
-                        open: function (opts) {
-                          return new Promise(function (res, rej) {
-                            var rate = (opts && opts.baudRate) ? opts.baudRate : 115200;
-                            usb.open({
-                              baudRate: rate,
-                              dataBits: 8,
-                              stopBits: 1,
-                              parity: 0
-                            }, res, function (err) {
-                              alert("Port Open Error: " + err);
-                              rej(err);
-                            });
-                          });
-                        },
-                        readable: {
-                          getReader: function () {
-                            var queue = [], waiter = null, closed = false;
-                            usb.registerReadCallback(function (data) {
-                              var bytes = new Uint8Array(data);
-                              if (waiter) { var w = waiter; waiter = null; w({ value: bytes, done: false }); }
-                              else { queue.push(bytes); }
-                            });
-                            return {
-                              read: function () {
-                                if (closed) return Promise.resolve({ value: undefined, done: true });
-                                if (queue.length > 0) return Promise.resolve({ value: queue.shift(), done: false });
-                                return new Promise(function (res) { waiter = res; });
-                              },
-                              releaseLock: function () {},
-                              cancel: function () { closed = true; return Promise.resolve(); }
-                            };
-                          }
-                        },
-                        writable: {
-                          getWriter: function () {
-                            return {
-                              write: function (chunk) {
-                                return new Promise(function (res, rej) {
-                                  if (typeof chunk === 'string') {
-                                    usb.write(chunk, res, rej);
-                                  } else {
-                                    var hex = Array.from(new Uint8Array(chunk)).map(function (b) {
-                                      return ('0' + b.toString(16)).slice(-2);
-                                    }).join('');
-                                    usb.writeHex(hex, res, rej);
-                                  }
-                                });
-                              },
-                              releaseLock: function () {}
-                            };
-                          }
-                        },
-                        close: function () {
-                          return new Promise(function (res) { usb.close(res, res); });
-                        }
-                      });
-                    }, function (err) {
-                      alert("USB Permission Denied: " + err);
-                      reject(err);
-                    });
-                  });
-                });
-              },
-              getPorts: function () { return Promise.resolve([]); }
-            };
-          })();
-          EOF
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
 
-          python3 -c '
-          import os
-          with open("app/www/index.html", "r", encoding="utf-8") as f:
-              html = f.read()
-          inject = "<script src=\"cordova.js\"></script>\n<script src=\"usb-bridge.js\"></script>"
-          if "<head>" in html:
-              html = html.replace("<head>", "<head>\n" + inject, 1)
-          else:
-              html = inject + "\n" + html
-          with open("app/www/index.html", "w", encoding="utf-8") as f:
-              f.write(html)
+      - name: Install Cordova
+        run: npm install -g cordova@12
 
-          with open("app/config.xml", "r", encoding="utf-8") as f:
-              xml = f.read()
-          xml = xml.replace("xmlns:cdv=\"http://apache.org\"", "xmlns:cdv=\"http://apache.org\" xmlns:android=\"http://android.com\"")
-          extra = """
-              <access origin="*" />
-              <allow-navigation href="*" />
-              <platform name="android">
-                  <uses-feature android:name="android.hardware.usb.host" />
-                  <edit-config file="app/src/main/AndroidManifest.xml" mode="merge" target="/manifest/application">
-                      <application android:usesCleartextTraffic="true" />
-                  </edit-config>
-          """
-          if os.path.exists("app/icon.png"):
-              extra += "        <icon src=\"icon.png\" />\n"
-          extra += "    </platform>\n</widget>"
-          xml = xml.replace("</widget>", extra)
-          with open("app/config.xml", "w", encoding="utf-8") as f:
-              f.write(xml)
-          '
-
-          cd app
-          cordova platform add android@13.0.0
-          cordova plugin add cordova-plugin-usbserial
-
-      - name: Patch Android Gradle & Manifest
+      - name: Add Android platform and USB serial plugin
         run: |
-          python3 -c '
-          import glob, os
-          for p in glob.glob("app/platforms/android/**/*.gradle", recursive=True):
-              with open(p, "r") as f:
-                  txt = f.read()
-              new_txt = txt.replace("jcenter()", "mavenCentral()")
-              if new_txt != txt:
-                  with open(p, "w") as f:
-                      f.write(new_txt)
-          manifest = "app/platforms/android/app/src/main/AndroidManifest.xml"
-          if os.path.exists(manifest):
-              with open(manifest, "r") as f:
-                  m = f.read()
-              m = m.replace("<receiver ", "<receiver android:exported=\"true\" ")
-              m = m.replace("android:exported=\"true\" android:exported=", "android:exported=")
-              with open(manifest, "w") as f:
-                  f.write(m)
-          '
+          cordova platform add android@13
+          cordova plugin add https://github.com/xseignard/cordovarduino.git
 
       - name: Build debug APK
-        run: |
-          cd app
-          cordova build android
+        run: cordova build android --debug
 
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
-          name: Thermoforming-HMI-debug
-          path: app/platforms/android/app/build/outputs/apk/debug/app-debug.apk
+          name: thermoforming-hmi-apk
+          path: platforms/android/app/build/outputs/apk/debug/app-debug.apk

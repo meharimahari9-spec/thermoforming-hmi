@@ -41,8 +41,7 @@ jobs:
           if [ -d "css" ]; then cp -r css app/www/; fi
           if [ -d "js" ]; then cp -r js app/www/; fi
           if [ -d "img" ]; then cp -r img app/www/; fi
-          
-          # Find any png image for icon if icon.png is not explicitly named
+
           if [ -f "icon.png" ]; then
             cp icon.png app/icon.png
           elif [ -f "logo.png" ]; then
@@ -63,21 +62,21 @@ jobs:
               document.addEventListener('deviceready', resolve, false);
             });
 
-            // Make navigator.serial available immediately even before deviceready finishes
             navigator.serial = {
               requestPort: function () {
                 return deviceReadyPromise.then(function () {
                   return new Promise(function (resolve, reject) {
-                    if (!window.serial) {
-                      alert("USB Serial plugin not loaded!");
+                    var usb = window.serial || (window.cordova && window.cordova.plugins && window.cordova.plugins.usbSerial);
+                    if (!usb) {
+                      alert("USB Serial plugin not found!");
                       return reject(new Error("No serial plugin"));
                     }
-                    window.serial.requestPermission(function () {
+                    usb.requestPermission(function () {
                       resolve({
                         open: function (opts) {
                           return new Promise(function (res, rej) {
                             var rate = (opts && opts.baudRate) ? opts.baudRate : 115200;
-                            window.serial.open({
+                            usb.open({
                               baudRate: rate,
                               dataBits: 8,
                               stopBits: 1,
@@ -91,7 +90,7 @@ jobs:
                         readable: {
                           getReader: function () {
                             var queue = [], waiter = null, closed = false;
-                            window.serial.registerReadCallback(function (data) {
+                            usb.registerReadCallback(function (data) {
                               var bytes = new Uint8Array(data);
                               if (waiter) { var w = waiter; waiter = null; w({ value: bytes, done: false }); }
                               else { queue.push(bytes); }
@@ -113,12 +112,12 @@ jobs:
                               write: function (chunk) {
                                 return new Promise(function (res, rej) {
                                   if (typeof chunk === 'string') {
-                                    window.serial.write(chunk, res, rej);
+                                    usb.write(chunk, res, rej);
                                   } else {
                                     var hex = Array.from(new Uint8Array(chunk)).map(function (b) {
                                       return ('0' + b.toString(16)).slice(-2);
                                     }).join('');
-                                    window.serial.writeHex(hex, res, rej);
+                                    usb.writeHex(hex, res, rej);
                                   }
                                 });
                               },
@@ -127,7 +126,7 @@ jobs:
                           }
                         },
                         close: function () {
-                          return new Promise(function (res) { window.serial.close(res, res); });
+                          return new Promise(function (res) { usb.close(res, res); });
                         }
                       });
                     }, function (err) {
@@ -176,7 +175,28 @@ jobs:
 
           cd app
           cordova platform add android
-          cordova plugin add cordovarduino
+          cordova plugin add https://github.com || cordova plugin add cordova-plugin-usb-serial
+
+      - name: Patch Android Gradle & Manifest for modern SDK
+        run: |
+          python3 -c '
+          import glob, os
+          for p in glob.glob("app/platforms/android/**/*.gradle", recursive=True):
+              with open(p, "r") as f:
+                  txt = f.read()
+              new_txt = txt.replace("jcenter()", "mavenCentral()")
+              if new_txt != txt:
+                  with open(p, "w") as f:
+                      f.write(new_txt)
+          manifest = "app/platforms/android/app/src/main/AndroidManifest.xml"
+          if os.path.exists(manifest):
+              with open(manifest, "r") as f:
+                  m = f.read()
+              m = m.replace("<receiver ", "<receiver android:exported=\"true\" ")
+              m = m.replace("android:exported=\"true\" android:exported=", "android:exported=")
+              with open(manifest, "w") as f:
+                  f.write(m)
+          '
 
       - name: Build debug APK
         run: |

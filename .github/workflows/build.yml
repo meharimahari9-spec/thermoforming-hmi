@@ -69,18 +69,51 @@ jobs:
           distribution: temurin
           java-version: 17
 
+      - uses: android-actions/setup-android@v3
+
+      - name: Prepare Cordova project
+        run: |
+          HTML=$(find . -name 'index.html' -not -path './node_modules/*' -not -path './platforms/*' -not -path './app/*' | head -n 1)
+          if [ -z "$HTML" ]; then
+            echo "::error::No index.html found in the repo. Upload the HMI code as index.html (or www/index.html)."
+            exit 1
+          fi
+          echo "Using HMI file: $HTML"
+          mkdir -p app/www
+          cp "$HTML" app/www/index.html
+          LOGO=$(find . -name 'logo.png' -not -path './app/*' | head -n 1)
+          if [ -n "$LOGO" ]; then cp "$LOGO" app/www/logo.png; fi
+          cat > app/config.xml <<'EOF'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <widget id="com.gear.thermoforming" version="5.0.0"
+                  xmlns="http://www.w3.org/ns/widgets"
+                  xmlns:cdv="http://cordova.apache.org/ns/1.0">
+            <name>Thermoforming HMI</name>
+            <description>Thermoforming machine control HMI</description>
+            <content src="index.html" />
+            <access origin="*" />
+            <allow-intent href="*" />
+            <preference name="Orientation" value="landscape" />
+            <preference name="Fullscreen" value="true" />
+            <preference name="android-minSdkVersion" value="24" />
+          </widget>
+          EOF
+
       - name: Install Cordova
         run: npm install -g cordova@12
 
       - name: Add Android platform and USB serial plugin
+        working-directory: app
         run: |
           cordova platform add android@13
           cordova plugin add https://github.com/xseignard/cordovarduino.git
 
       - name: Build debug APK
+        working-directory: app
         run: cordova build android --debug
 
-      - uses: actions/upload-artifact@v4
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
         with:
           name: thermoforming-hmi-apk
-          path: platforms/android/app/build/outputs/apk/debug/app-debug.apk
+          path: app/platforms/android/app/build/outputs/apk/debug/app-debug.apk

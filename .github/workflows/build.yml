@@ -68,17 +68,27 @@ jobs:
         with:
           node-version: 20
 
-      # Runs with the runner's default Java (sdkmanager needs a newer Java).
+      # sdkmanager runs with the runner's default Java.
       - name: Install Android SDK 30 components
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-30" "build-tools;30.0.3" || true
 
-      # cordova-android 10 uses Gradle 7.1, which needs Java 11.
+      # cordova-android 10 builds with Gradle 7.x, which needs Java 11.
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 11
+
+      # Replace the runner's Gradle 9 (needs Java 17) with Gradle 7.6.4 on PATH.
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 7.6.4
+
+      - name: Check tool versions
+        run: |
+          java -version
+          gradle --version
 
       - name: Prepare Cordova project
         run: |

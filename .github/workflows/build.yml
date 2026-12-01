@@ -55,7 +55,7 @@ jobs:
           path: build/firmware/*.hex
 
   apk:
-    name: Build Android HMI APK
+    name: Build Android HMI APK (no USB plugin test)
     runs-on: ubuntu-latest
     env:
       ANDROID_HOME: /usr/local/lib/android/sdk
@@ -96,32 +96,16 @@ jobs:
             <allow-intent href="*" />
             <preference name="Orientation" value="landscape" />
             <preference name="Fullscreen" value="true" />
-            <preference name="android-minSdkVersion" value="26" />
+            <preference name="android-minSdkVersion" value="24" />
           </widget>
           EOF
 
       - name: Install Cordova
         run: npm install -g cordova@12
 
-      - name: Add Android platform and USB serial plugin
+      - name: Add Android platform (no USB plugin)
         working-directory: app
-        run: |
-          cordova platform add android@13
-          cordova plugin add https://github.com/xseignard/cordovarduino.git
-
-      - name: Patch USB plugin for modern Android
-        working-directory: app
-        run: |
-          FILES=$(grep -rl "UsbManager" plugins platforms/android/app/src/main/java --include=*.java || true)
-          echo "Files to patch: $FILES"
-          for f in $FILES; do
-            echo "=== BEFORE: $f"
-            grep -n "registerReceiver\|PendingIntent" "$f" || true
-            sed -i -E 's/(PendingIntent\.getBroadcast\([^;]*), 0\)/\1, 33554432)/' "$f"
-            sed -i -E 's/(registerReceiver\([^,;]+, *[^,;]+)\)/\1, 4)/' "$f"
-            echo "=== AFTER: $f"
-            grep -n "registerReceiver\|PendingIntent" "$f" || true
-          done
+        run: cordova platform add android@13
 
       - name: Build debug APK
         working-directory: app

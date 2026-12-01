@@ -55,11 +55,14 @@ jobs:
           path: build/firmware/*.hex
 
   apk:
-    name: Build Android HMI APK (no USB plugin test)
+    name: Build Android HMI APK
     runs-on: ubuntu-latest
     env:
       ANDROID_HOME: /usr/local/lib/android/sdk
       ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+      # To try the other plugin, replace the line below with:
+      # https://github.com/king2088/cordova-plugin-usbserialport.git
+      USB_PLUGIN: https://github.com/PR-DC/cordova-plugin-serialusb.git
     steps:
       - uses: actions/checkout@v4
 
@@ -103,9 +106,16 @@ jobs:
       - name: Install Cordova
         run: npm install -g cordova@12
 
-      - name: Add Android platform (no USB plugin)
+      - name: Add Android platform
         working-directory: app
         run: cordova platform add android@13
+
+      - name: Add USB serial plugin
+        working-directory: app
+        run: |
+          echo "Installing plugin: $USB_PLUGIN"
+          cordova plugin add "$USB_PLUGIN"
+          cordova plugin ls
 
       - name: Build debug APK
         working-directory: app

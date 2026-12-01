@@ -99,7 +99,7 @@ button.chip{color:var(--tx)} button.chip b{color:var(--yel)}
 <div id="app">
  <div id="top" class="card">
   <img id="logo" src="logo.png" alt="" onerror="this.style.display='none'">
-  <div><h1>GEAR ELECTROMECHANICAL ENGINEERING<small>Thermoforming machine control  ·  v6</small></h1></div>
+  <div><h1>GEAR ELECTROMECHANICAL ENGINEERING<small>Thermoforming machine control  ·  v7</small></h1></div>
   <div class="sp"></div>
   <button class="chip" id="modeChip" type="button">MODE <b id="modeTxt">SELECT</b></button>
   <span class="chip" id="usbChip" style="cursor:pointer"><i id="usbDot"></i><span id="usbTxt">USB</span></span>
@@ -346,8 +346,23 @@ $('bOff').onclick=()=>{open(`<h3>Shut down the HMI?</h3><p>HMI shutdown does not
    The Mega runs both DRY RUN and PRODUCTION sequences. This HMI does not drive outputs. */
 const ST2STEP={1:0,2:1,3:2,4:3,5:4,6:4,18:5,7:6,8:6,19:7,9:8,10:8,11:9,12:10,13:11,14:11};
 const BITS=['CLAMP_SOL','HEATER_MOVE_IN','HEATER_MOVE_OUT','MOLD_DOWN_SOL','MOLD_UP_SOL','VACUUM_PUMP','VACUUM_SOL','RELEASE_SOL',null,'PLUG_SOL','MOTOR_RELAY'];
-/* Accept either plugin name: window.serial (cordovarduino / serialusb) or window.usbSerialPort */
-function ensureSerial(){if(!window.serial&&window.usbSerialPort)window.serial=window.usbSerialPort}
+
+/* ---- find the USB serial plugin object, whatever its global name is ---- */
+let _plugNote=false;
+function pluginIds(){try{return Object.keys(cordova.require('cordova/plugin_list').metadata||{}).join(', ')}catch(e){return 'unknown'}}
+function ensureSerial(){
+ if(window.serial)return;
+ if(window.usbSerialPort){window.serial=window.usbSerialPort;return}
+ try{
+  for(const k of Object.getOwnPropertyNames(window)){
+   let o;try{o=window[k]}catch(e){continue}
+   if(o&&typeof o==='object'&&typeof o.requestPermission==='function'&&typeof o.open==='function'&&typeof o.write==='function'){
+    window.serial=o;dlog('USB plugin found as window.'+k);return}
+  }
+ }catch(e){}
+ if(!_plugNote&&window.cordova){_plugNote=true;dlog('No serial object. Plugins: '+pluginIds())}
+}
+
 function send(cmd){try{ensureSerial();if(usb&&window.serial)serial.write(cmd+'\n')}catch(e){}}
 function sendCfg(){send(S.timeSource==='POT'?'POTMODE':'HMIMODE');send('CFG,'+S.vac+','+S.fan+','+S.target+','+S.pcs)}
 function onData(buf){
@@ -488,7 +503,7 @@ function usbDiag(){
  const age=lastRx?Math.round((Date.now()-lastRx)/1000)+' s ago':'never';
  const esc=t=>String(t).replace(/&/g,'&amp;').replace(/</g,'&lt;');
  open(`<h3>USB status</h3>
- <div style="font-size:15px;line-height:1.6">App version: <b>v6</b><br>USB plugin loaded: <b>${window.serial?'yes':'NO'}</b><br>Port open: <b>${usb?'yes':'no'}</b><br>Data from the Mega: <b>${live?'yes':'no'}</b> (last: ${age})<br>Selected mode: <b>${esc(modeName())}</b><br>Controller may be running: <b>${controllerMayRun?'yes':'no'}</b><br>Last error: <b>${esc(lastErr||'-')}</b></div>
+ <div style="font-size:15px;line-height:1.6">App version: <b>v7</b><br>USB plugin loaded: <b>${window.serial?'yes':'NO'}</b><br>Port open: <b>${usb?'yes':'no'}</b><br>Data from the Mega: <b>${live?'yes':'no'}</b> (last: ${age})<br>Selected mode: <b>${esc(modeName())}</b><br>Controller may be running: <b>${controllerMayRun?'yes':'no'}</b><br>Last error: <b>${esc(lastErr||'-')}</b></div>
  <div style="font:12px monospace;background:#0b1522;border-radius:8px;padding:8px;margin-top:8px;white-space:pre-wrap;max-height:130px;overflow:auto">${esc(dl.join('\n')||'-')}</div>
  <div class="acts"><button id="c">Close</button><button class="ok" id="rc2">Reconnect</button></div>`,720);
  $('c').onclick=close;$('rc2').onclick=()=>{usb=false;connecting=false;clearTimeout(connTimer);close();usbConnect()};

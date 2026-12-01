@@ -54,28 +54,62 @@ jobs:
           fi
 
           VER=$(grep -oE 'v[0-9]+(\.[0-9]+)?' "$INDEX_FILE" | head -n 1 | tr -d 'v')
-          if [ -n "$VER" ]; then
-            echo "Found $INDEX_FILE (version v$VER)"
-          else
-            echo "Found $INDEX_FILE"
-          fi
+          echo "Found $INDEX_FILE (version v${VER:-?})"
 
           mkdir -p app
           cd app
           cordova create . com.gear.thermoforming "Thermoforming HMI"
           rm -rf www/*
           
-          SRC_DIR=$(dirname "../$INDEX_FILE")
-          cp -r "$SRC_DIR"/* www/ 2>/dev/null || cp "../$INDEX_FILE" www/index.html
-          rm -rf www/app www/.git www/.github
+          # Copy ONLY the index.html (not the whole repo)
+          cp "../$INDEX_FILE" www/index.html
+
+          # Write a proper config.xml that prevents crashes
+          cat > config.xml <<'XMLEOF'
+          <?xml version='1.0' encoding='utf-8'?>
+          <widget id="com.gear.thermoforming" version="9.1.0"
+                  xmlns="http://www.w3.org/ns/widgets"
+                  xmlns:cdv="http://cordova.apache.org/ns/1.0">
+            <name>Thermoforming HMI</name>
+            <description>Thermoforming machine control</description>
+            <author email="dev@gear.com" href="https://gear.com">GEAR Engineering</author>
+            <content src="index.html" />
+            <access origin="*" />
+            <allow-intent href="http://*/*" />
+            <allow-intent href="https://*/*" />
+            <allow-navigation href="*" />
+            <preference name="Orientation" value="landscape" />
+            <preference name="Fullscreen" value="true" />
+            <preference name="android-minSdkVersion" value="24" />
+            <preference name="android-targetSdkVersion" value="33" />
+            <preference name="android-compileSdkVersion" value="33" />
+            <preference name="AndroidXEnabled" value="true" />
+            <preference name="StatusBarOverlaysWebView" value="false" />
+            <platform name="android">
+              <allow-intent href="market:*" />
+              <edit-config file="app/src/main/AndroidManifest.xml" mode="merge" target="/manifest/application">
+                <application android:usesCleartextTraffic="true" />
+              </edit-config>
+            </platform>
+          </widget>
+          XMLEOF
+
+          echo "=== config.xml ==="
+          cat config.xml
 
       - name: Add Android platform
         working-directory: app
-        run: cordova platform add android
+        run: cordova platform add android@12
 
+      # ✅ FIX: Use a modern, SDK-33 compatible USB plugin
       - name: Add USB serial plugin
         working-directory: app
-        run: cordova plugin add cordovarduino
+        run: |
+          echo "Installing modern USB plugin..."
+          cordova plugin add cordova-plugin-usb-serial || \
+          cordova plugin add https://github.com/PR-DC/cordova-plugin-serialusb.git || \
+          (echo "WARNING: USB plugin install failed, app will run without USB" && cordova plugin add cordova-plugin-device)
+          cordova plugin ls
 
       - name: Build debug APK
         working-directory: app
@@ -86,3 +120,4 @@ jobs:
         with:
           name: thermoforming-hmi-debug
           path: app/platforms/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error

@@ -55,13 +55,11 @@ jobs:
           path: build/firmware/*.hex
 
   apk:
-    name: Build Android HMI APK
+    name: Build Android HMI APK (target SDK 30)
     runs-on: ubuntu-latest
     env:
       ANDROID_HOME: /usr/local/lib/android/sdk
       ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
-      # To try the other plugin, replace the line below with:
-      # https://github.com/king2088/cordova-plugin-usbserialport.git
       USB_PLUGIN: https://github.com/PR-DC/cordova-plugin-serialusb.git
     steps:
       - uses: actions/checkout@v4
@@ -70,10 +68,17 @@ jobs:
         with:
           node-version: 20
 
+      # Runs with the runner's default Java (sdkmanager needs a newer Java).
+      - name: Install Android SDK 30 components
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-30" "build-tools;30.0.3" || true
+
+      # cordova-android 10 uses Gradle 7.1, which needs Java 11.
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 17
+          java-version: 11
 
       - name: Prepare Cordova project
         run: |
@@ -104,7 +109,7 @@ jobs:
 
           cat > app/config.xml <<'EOF'
           <?xml version="1.0" encoding="UTF-8"?>
-          <widget id="com.gear.thermoforming" version="6.0.0"
+          <widget id="com.gear.thermoforming" version="8.0.0"
                   xmlns="http://www.w3.org/ns/widgets"
                   xmlns:cdv="http://cordova.apache.org/ns/1.0">
             <name>Thermoforming HMI</name>
@@ -126,9 +131,9 @@ jobs:
       - name: Install Cordova
         run: npm install -g cordova@12
 
-      - name: Add Android platform
+      - name: Add Android platform 10 (target SDK 30)
         working-directory: app
-        run: cordova platform add android@13
+        run: cordova platform add android@10.1.2
 
       - name: Add USB serial plugin
         working-directory: app

@@ -16,8 +16,7 @@ font-family:"Barlow Condensed","Roboto Condensed","Arial Narrow",system-ui,sans-
 button{font:inherit;color:#fff;border:0;cursor:pointer}
 button:active{filter:brightness(1.2);transform:translateY(2px)}
 button:disabled{opacity:.35;pointer-events:none}
-/* header */
-#top{display:flex;align-items:center;gap:4px;padding:6px 8px;min-width:0}
+#top{display:flex;align-items:center;gap:4px;padding:6px 8px;min-width:0;flex-wrap:wrap;row-gap:4px}
 #logo{width:38px;height:38px;margin-right:4px;border-radius:50%;object-fit:cover}
 #top h1{margin:0;font-size:15px;letter-spacing:.9px;white-space:nowrap;letter-spacing:.3px;line-height:1.05}
 #top small{display:block;letter-spacing:.6px;margin-top:2px;font-size:11.5px;color:var(--dim)}
@@ -28,7 +27,6 @@ button.chip{color:var(--tx)} button.chip b{color:var(--yel)}
 #usbDot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--red);margin-right:4px}
 #state{background:var(--blue);border-radius:20px;padding:6px 14px;font-weight:700;font-size:17px;color:#fff}
 #state.run{background:var(--go);color:#06281d}#state.fault{background:var(--red)}
-/* middle */
 #mid{display:grid;grid-template-columns:1.3fr 1fr;gap:8px;min-height:0}
 #mimicWrap{display:grid;grid-template-rows:1fr auto;gap:6px;padding:8px;min-height:0}
 #mimic{width:100%;height:100%;min-height:0}
@@ -50,20 +48,17 @@ button.chip{color:var(--tx)} button.chip b{color:var(--yel)}
 #outs span{display:flex;align-items:center;justify-content:center;background:var(--p2);border-radius:7px;padding:2px;text-align:center;color:var(--dim)}
 #outs span.on{background:var(--go);color:#06281d;font-weight:700}
 #msg{margin-top:6px;background:#6a1f2b;border-radius:6px;padding:5px 9px;font-size:13px;display:none}
-/* bottom buttons */
 #btns{display:grid;grid-template-columns:1.6fr 1fr 1fr 1fr 1.15fr;gap:8px;height:74px}
 #btns button{border-radius:14px;font-weight:700;font-size:22px;box-shadow:0 5px 0 rgba(0,0,0,.35)}
 #bStart{background:var(--go);color:#06281d}#bStop{background:var(--blue)}
 #bEstop{background:var(--red);border:4px solid var(--yel);border-radius:40px!important}
 #bSet{background:#16253a;font-size:16px!important}#bOff{background:#6b7585;color:#1b2431;font-size:16px!important}
-/* digit pickers */
 .grps{display:flex;gap:10px;flex-wrap:wrap;justify-content:center;margin-bottom:6px}
 .grp{background:#16253a;border-radius:12px;padding:8px 10px;text-align:center}
 .grp .t{font-size:13px;color:var(--dim);margin-bottom:4px;max-width:190px;line-height:1.15;min-height:30px;display:flex;align-items:center;justify-content:center}
 .dg{display:inline-flex;flex-direction:column;align-items:center;margin:0 2px}
 .dg button{width:44px;height:30px;background:#2a4060;border-radius:8px;font-size:16px;padding:0;touch-action:manipulation}
 .dg .d{font-size:38px;font-weight:700;line-height:50px;background:#0b1522;border-radius:8px;width:44px;margin:3px 0;color:var(--tx)}
-/* modal */
 #ov{position:fixed;inset:0;background:rgba(3,8,15,.75);display:none;align-items:center;justify-content:center;z-index:9}
 #modal{background:#1b2b42;border-radius:16px;padding:16px 20px;width:min(440px,90%);max-height:94%;overflow:auto}
 #modal h3{margin:0 0 6px;font-size:20px}#modal p{margin:0 0 10px;font-size:13px;color:var(--dim)}
@@ -75,7 +70,6 @@ button.chip{color:var(--tx)} button.chip b{color:var(--yel)}
 .acts{display:flex;gap:8px;margin-top:8px}.acts button{flex:1;border-radius:10px;padding:10px;font-weight:700;font-size:16px;background:#8a96a8;color:#101826}
 .acts .pri{background:var(--red);color:#fff}.acts .ok{background:var(--go);color:#06281d}
 
-/* ---------- HMI integration/layout correction ---------- */
 #app{grid-template-rows:auto minmax(0,1fr) auto;min-height:0}
 #mid{min-height:0;min-width:0}
 #mimicWrap{min-height:0;min-width:0;grid-template-rows:minmax(0,1fr) auto;overflow:hidden}
@@ -93,7 +87,6 @@ button.chip{color:var(--tx)} button.chip b{color:var(--yel)}
 #msg{position:absolute;left:12px;right:12px;bottom:8px;height:30px;min-height:30px;max-height:30px;margin:0;padding:5px 9px;line-height:20px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;z-index:2}
 #btns{min-width:0;grid-template-columns:1.6fr 1fr 1fr 1fr 1.15fr}
 #btns button{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-/* big, highlighted MODE button */
 #modeChip{font-size:17px;padding:8px 14px;border:2px solid var(--yel);color:#fff}
 #modeChip b{font-size:17px}
 </style>
@@ -102,7 +95,7 @@ button.chip{color:var(--tx)} button.chip b{color:var(--yel)}
 <div id="app">
  <div id="top" class="card">
   <img id="logo" src="logo.png" alt="" onerror="this.style.display='none'">
-  <div><h1>GEAR ELECTROMECHANICAL ENGINEERING<small>Thermoforming machine control  ·  v9</small></h1></div>
+  <div><h1>GEAR ELECTROMECHANICAL ENGINEERING<small>Thermoforming machine control  ·  v9.1</small></h1></div>
   <div class="sp"></div>
   <button class="chip" id="modeChip" type="button">MODE <b id="modeTxt">SELECT</b></button>
   <span class="chip" id="usbChip" style="cursor:pointer"><i id="usbDot"></i><span id="usbTxt">USB</span></span>
@@ -172,20 +165,18 @@ button.chip{color:var(--tx)} button.chip b{color:var(--yel)}
 
 <script>
 const $=id=>document.getElementById(id);
-/* ---------- saved data ---------- */
 let S={cycles:0,total:0,pcs:6,temp:180,vac:10,fan:30,target:0,runCycles:0,timeSource:'HMI',mode:''};
 try{Object.assign(S,JSON.parse(localStorage.getItem('hmi')||'{}'))}catch(e){}
 function save(){try{localStorage.setItem('hmi',JSON.stringify(S))}catch(e){}
  $('cyc').textContent=S.cycles;if(window.lastPart)lastPart();$('tot').textContent=S.target?S.total+' / '+S.target:S.total;$('pcsChipV').textContent=S.pcs;
  $('tempSp').textContent=S.temp;$('vacT').textContent=S.vac;$('fanT').textContent=S.fan}
 
-/* ---------- operating mode ---------- */
 let selectedMode=S.mode||'';let modeSynced=false;
 let controllerMayRun=false;
 function modeName(){return selectedMode==='DRYRUN'?'DRY RUN':selectedMode==='PRODUCTION'?'PRODUCTION':'SELECT'}
 function updateModeChip(){
  $('modeTxt').textContent=modeName();
- $('modeChip').disabled=running||controllerMayRun;
+ $('modeChip').disabled=running||controllerMayRun||fault;
 }
 function modeDialog(){
  if(running||controllerMayRun)return;
@@ -206,11 +197,9 @@ function selectMode(mode){
  $('msg').textContent='Mode selected: '+modeName()+'.';
 }
 
-/* ---------- production counter: call once when a cycle finishes ---------- */
 function onCycleComplete(){S.cycles++;S.total+=S.pcs;save()}
 
-/* ---------- sequence ---------- */
-const OUTS=['CLAMP_SOL','HEATER_MOVE_IN','HEATER_MOVE_OUT','MOLD_DOWN_SOL','MOLD_UP_SOL','VACUUM_PUMP','VACUUM_SOL','PLUG_SOL','RELEASE_SOL','MOTOR_RELAY'];
+const OUTS=['CLAMP_SOL','HEATER_MOVE_IN','HEATER_MOVE_OUT','MOLD_DOWN_SOL','MOLD_UP_SOL','VACUUM_PUMP','VACUUM_SOL','PLUG_SOL','RELEASE_SOL','MOTOR_RELAY','CLAMP_OPEN_SOL'];
 const STEPS=[
  {n:'Clamp sheet',   ms:()=>1200, clamp:1,           o:['CLAMP_SOL']},
  {n:'Heater in',     ms:()=>1500, clamp:1,heater:1,hot:1,o:['CLAMP_SOL','HEATER_MOVE_IN']},
@@ -285,8 +274,6 @@ function start(){
  }
  if(selectedMode==='PRODUCTION'&&S.target&&S.total>=S.target){targetDone();return}
  runDone=0;doneShown=false;$('msg').style.display='none';
- // Controller, not the HMI, runs both DRY RUN and PRODUCTION sequences.
- // Send mode/config first; START is sent after the next controller idle status.
  send('MODE,'+selectedMode);sendCfg();
  controllerMayRun=true;running=true;autoRun=true;wantStart=true;
  setState('RUNNING','run');cycShow();$('bStart').disabled=true;$('bSet').disabled=true;updateModeChip();
@@ -301,13 +288,13 @@ function stop(){
 function estop(){
  autoRun=false;wantStart=false;running=false;controllerMayRun=false;clearTimeout(timer);clearInterval(tick);paint({});fault=true;send('ESTOP');
  $('step').textContent='Fault';$('step').style.color='var(--red)';setState('FAULT','fault');
- $('msg').style.display='block';$('msg').style.background='#6a1f2b';$('msg').textContent='FAULT: emergency stop. Press STOP to reset.';
+ $('msg').style.display='block';$('msg').style.background='#6a1f2b';
+ $('msg').textContent='FAULT: emergency stop. Press STOP to reset.';
  $('bStart').disabled=true;$('bSet').disabled=true;updateModeChip()
 }
 $('bStart').onclick=start;$('bStop').onclick=()=>{send('STOP');holdUntil=Date.now()+600;stop();$('bStart').disabled=false};$('bEstop').onclick=estop;
 $('modeChip').onclick=modeDialog;
 
-/* ---------- modals ---------- */
 function open(html,w){$('modal').style.width='min('+(w||440)+'px,94%)';$('modal').innerHTML=html;$('ov').style.display='flex'}
 function close(){$('ov').style.display='none'}
 function dpHTML(id,label,val,n,max,min){return `<div class="grp"><div class="t">${label}</div><div class="dp" data-id="${id}" data-n="${n}" data-max="${max}" data-min="${min||0}" data-v="${val}"></div></div>`}
@@ -341,16 +328,9 @@ $('bOff').onclick=()=>{open(`<h3>Shut down the HMI?</h3><p>HMI shutdown does not
  <div class="acts"><button id="c">Cancel</button><button class="pri" id="y">Shut down</button></div>`);
  $('c').onclick=close;$('y').onclick=()=>{send('SHUTDOWN_CONFIRM');if(navigator.app&&navigator.app.exitApp)navigator.app.exitApp();close()}};
 
-/* ---------- USB <-> Arduino Mega ----------
-   HMI -> Mega : MODE,DRYRUN | MODE,PRODUCTION | START | STOP | ESTOP | CFG,<forming s>,<cooling s>,<target pieces>,<pieces/cycle> | COUNTRESET
-   Mega -> HMI : P,<cycles>,<target>,<pieces/cycle>,<total pieces>,<forming s>,<cooling s>
-                 S,<state>,<outputMask>,<heaterReady>,<faultCode> (every 200 ms)
-                 E,CYCLE | E,TARGET
-   The Mega runs both DRY RUN and PRODUCTION sequences. This HMI does not drive outputs. */
 const ST2STEP={1:0,2:1,3:2,4:3,5:4,6:4,18:5,7:6,8:6,19:7,9:8,10:8,11:9,12:10,13:11,14:11};
-const BITS=['CLAMP_SOL','HEATER_MOVE_IN','HEATER_MOVE_OUT','MOLD_DOWN_SOL','MOLD_UP_SOL','VACUUM_PUMP','VACUUM_SOL','RELEASE_SOL',null,'PLUG_SOL','MOTOR_RELAY'];
+const BITS=['CLAMP_SOL','HEATER_MOVE_IN','HEATER_MOVE_OUT','MOLD_DOWN_SOL','MOLD_UP_SOL','VACUUM_PUMP','VACUUM_SOL','RELEASE_SOL',null,'PLUG_SOL','MOTOR_RELAY','CLAMP_OPEN_SOL'];
 
-/* ---- find the USB serial plugin object, whatever its global name is ---- */
 let _plugNote=false;
 function pluginIds(){try{return Object.keys(cordova.require('cordova/plugin_list').metadata||{}).join(', ')}catch(e){return 'unknown'}}
 function ensureSerial(){
@@ -366,7 +346,13 @@ function ensureSerial(){
  if(!_plugNote&&window.cordova){_plugNote=true;dlog('No serial object. Plugins: '+pluginIds())}
 }
 
-function send(cmd){try{ensureSerial();if(usb&&window.serial)serial.write(cmd+'\n')}catch(e){}}
+function send(cmd){
+ ensureSerial();if(!usb||!window.serial)return;
+ const s=cmd+'\n',b=new Uint8Array(s.length);
+ for(let i=0;i<s.length;i++)b[i]=s.charCodeAt(i)&0x7F;
+ try{serial.write(b.buffer,()=>{},e=>dlog('write fail: '+e))}
+ catch(e){dlog('write throw: '+e)}
+}
 function sendCfg(){send(S.timeSource==='POT'?'POTMODE':'HMIMODE');send('CFG,'+S.vac+','+S.fan+','+S.target+','+S.pcs)}
 function onData(buf){
  let t='';
@@ -440,8 +426,6 @@ function applyLive(){
 setInterval(()=>{
  if(live&&Date.now()-lastRx>2500){
   live=false;modeSynced=false;
-  // Do not assume the machine stopped when USB is lost. Keep controls locked;
-  // controller continues its own sequence. Reconnect/status resolves actual state.
   $('tempSim').style.display='';$('tempLive').style.display='none';$('usbDot').style.background='var(--red)';
   if(controllerMayRun||running){
    running=true;controllerMayRun=true;autoRun=true;
@@ -457,7 +441,6 @@ setInterval(()=>{
   updateModeChip();cycShow();
  }},500);
 
-/* ---- USB connection (v9): persistent step log, limited auto-tries, manual driver buttons ---- */
 let prevLog=[];try{prevLog=JSON.parse(localStorage.getItem('usbLog')||'[]')}catch(e){}
 let dl=[];
 let connecting=false,lastErr='',usbSince=0,connTimer=null,firstData=false,autoTries=0;const T0=Date.now();
@@ -466,18 +449,18 @@ function dlog(t){
  if(dl.length>14)dl.shift();
  try{localStorage.setItem('usbLog',JSON.stringify(dl))}catch(e){}
 }
-dlog('--- app start v9 ---');
-/* did the previous run die in the middle of a USB step? */
+dlog('--- app start v9.1 ---');
 const crashed=prevLog.length>0&&/STEP [1-6]\b/.test(prevLog[prevLog.length-1]);
 const _onData=onData;
-onData=function(b){if(!firstData){firstData=true;dlog('STEP 7 data received')}_onData(b)};
+onData=function(b){if(!firstData){firstData=true;dlog('STEP 7 data received');
+ $('usbDot').style.background='var(--go)';$('usbTxt').textContent='USB'}_onData(b)};
 
 function usbFail(t){
- connecting=false;clearTimeout(connTimer);$('usbTxt').textContent='USB retry';dlog('FAIL: '+t);
+ connecting=false;clearTimeout(connTimer);
+ $('usbTxt').textContent='USB retry';$('usbDot').style.background='var(--red)';dlog('FAIL: '+t);
  if(!running){$('msg').style.display='block';$('msg').style.background='#6a1f2b';
   $('msg').textContent='USB not connected: '+t+'. Tap the USB button.'}
 }
-/* Some plugins take (opts, ok, err), others only (ok, err) */
 function reqPerm(opts,ok,err){
  try{
   if(serial.requestPermission.length>=3)serial.requestPermission(opts,ok,err);
@@ -500,12 +483,16 @@ function usbConnect(drv){
    serial.open({baudRate:9600},()=>{
     connecting=false;clearTimeout(connTimer);usb=true;usbSince=Date.now();
     dlog('STEP 4 port open');
-    $('usbTxt').textContent='USB';$('usbDot').style.background='var(--go)';
+    $('usbTxt').textContent='USB open';$('usbDot').style.background='var(--yel)';
     if(!doneShown&&!fault&&!running)$('msg').style.display='none';
     dlog('STEP 5 register read');
     try{
      if(serial.registerReadCallback)serial.registerReadCallback(onData,e=>dlog('read cb error '+e));
      else if(serial.readListener)serial.readListener(onData,e=>dlog('read cb error '+e));
+     else if(serial.read){
+      const poll=()=>{if(!usb)return;try{serial.read(onData,e=>dlog('read err '+e))}catch(e){dlog('read err '+e)}setTimeout(poll,100)};
+      poll();dlog('read polling started');
+     }
      else dlog('no read API in plugin');
     }catch(e){dlog('read register: '+e)}
     dlog('STEP 6 read registered');
@@ -520,12 +507,14 @@ function usbDiag(){
  const age=lastRx?Math.round((Date.now()-lastRx)/1000)+' s ago':'never';
  const esc=t=>String(t).replace(/&/g,'&amp;').replace(/</g,'&lt;');
  open(`<h3>USB status</h3>
- <div style="font-size:15px;line-height:1.5">App v9 · Plugin loaded: <b>${window.serial?'yes':'NO'}</b> · Port open: <b>${usb?'yes':'no'}</b> · Data: <b>${live?'yes':'no'}</b> (${age})<br>Last error: <b>${esc(lastErr||'-')}</b></div>
+ <div style="font-size:15px;line-height:1.5">App v9.1 · Plugin loaded: <b>${window.serial?'yes':'NO'}</b> · Port open: <b>${usb?'yes':'no'}</b> · Data: <b>${live?'yes':'no'}</b> (${age})<br>Last error: <b>${esc(lastErr||'-')}</b></div>
  <div style="font:11px monospace;background:#0b1522;border-radius:8px;padding:6px;margin-top:6px;white-space:pre-wrap;max-height:90px;overflow:auto">PREVIOUS RUN:\n${esc(prevLog.slice(-8).join('\n')||'-')}</div>
  <div style="font:11px monospace;background:#0b1522;border-radius:8px;padding:6px;margin-top:6px;white-space:pre-wrap;max-height:70px;overflow:auto">THIS RUN:\n${esc(dl.slice(-5).join('\n')||'-')}</div>
  <div class="acts"><button id="c">Close</button><button class="ok" id="rc2">Connect</button></div>
  <div class="acts"><button id="rc3">CH340</button><button id="rc4">CDC (16U2)</button></div>`,720);
- const go=d=>()=>{usb=false;connecting=false;clearTimeout(connTimer);close();usbConnect(d)};
+ const go=d=>()=>{usb=false;connecting=false;clearTimeout(connTimer);
+  $('usbDot').style.background='var(--red)';$('usbTxt').textContent='USB connecting';
+  close();usbConnect(d)};
  $('c').onclick=close;$('rc2').onclick=go();$('rc3').onclick=go('Ch34xSerialDriver');$('rc4').onclick=go('CdcAcmSerialDriver');
 }
 $('usbChip').onclick=usbDiag;
@@ -538,12 +527,20 @@ document.addEventListener('deviceready',()=>{
  }else setTimeout(usbConnect,1500);
 },false);
 setInterval(()=>{
- if(usb&&!live&&Date.now()-usbSince>8000){usb=false;dlog('no data from the Mega');try{serial.close(()=>{},()=>{})}catch(e){}}
+ if(usb&&!live&&Date.now()-usbSince>8000){
+  usb=false;dlog('no data from the Mega');
+  $('usbDot').style.background='var(--red)';$('usbTxt').textContent='USB retry';
+  try{serial.close(()=>{},()=>{})}catch(e){}
+  if(!running&&!fault){
+   $('msg').style.display='block';$('msg').style.background='#6a1f2b';
+   $('msg').textContent='Port opened but Mega sent nothing. Check sketch/cable, tap USB to retry.';
+   idleText();
+  }
+ }
  ensureSerial();
  if(!crashed&&!usb&&!connecting&&window.serial&&autoTries<3&&Date.now()-T0>8000){autoTries++;usbConnect()}
 },10000);
 
-/* fit the whole screen: fixed 1160px design width, scaled to the window, rotated if upright */
 function fit(){
  const W=innerWidth,H=innerHeight,port=H>W,vw=port?H:W,vh=port?W:H,k=vw/1160,a=$('app');
  a.style.width='1160px';a.style.height=(vh/k)+'px';

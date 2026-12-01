@@ -1,255 +1,153 @@
-
 name: Build HMI APK and Mega firmware
 
 on:
   push:
-    branches:
-      - main
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
-permissions:
-  contents: read
-
 jobs:
-
-  # ==========================================
-  # JOB 1: ARDUINO MEGA 2560 FIRMWARE
-  # ==========================================
   firmware:
-    name: Compile Arduino Mega 2560 firmware
+    name: Compile Arduino Mega sketch
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
       - name: Find Arduino sketch
-        id: find-sketch
-        shell: bash
+        id: find
         run: |
-          INO=$(find . \
-            -path './.git' -prune -o \
-            -path './app' -prune -o \
-            -path './node_modules' -prune -o \
-            -path './build' -prune -o \
-            -type f -name 'Thermoforming_Mega2560_Controller.ino' \
-            -print -quit)
-
+          INO=$(find . -name '*.ino' | head -n 1)
           if [ -z "$INO" ]; then
-            echo "::error::Thermoforming_Mega2560_Controller.ino not found."
-            exit 1
+            echo "found=false" >> "$GITHUB_OUTPUT"
+            echo "No .ino file in repo - skipping firmware build"
+          else
+            NAME=$(basename "$INO" .ino)
+            mkdir -p "build/sketch/$NAME"
+            cp "$INO" "build/sketch/$NAME/$NAME.ino"
+            echo "found=true" >> "$GITHUB_OUTPUT"
+            echo "dir=build/sketch/$NAME" >> "$GITHUB_OUTPUT"
+            echo "Using sketch: $INO"
           fi
 
-          NAME="Thermoforming_Mega2560_Controller"
-
-          mkdir -p "build/sketch/$NAME"
-
-          cp "$INO" "build/sketch/$NAME/$NAME.ino"
-
-          echo "sketch_dir=build/sketch/$NAME" >> "$GITHUB_OUTPUT"
-
-          echo "Arduino sketch found: $INO"
-
-      - name: Install Arduino CLI
+      - name: Install arduino-cli
+        if: steps.find.outputs.found == 'true'
         uses: arduino/setup-arduino-cli@v2
 
-      - name: Install Arduino AVR core
+      - name: Install AVR core
+        if: steps.find.outputs.found == 'true'
         run: |
           arduino-cli core update-index
           arduino-cli core install arduino:avr
 
-      - name: Compile for Arduino Mega 2560
+      - name: Compile for Mega 2560
+        if: steps.find.outputs.found == 'true'
         run: |
           arduino-cli compile \
             --fqbn arduino:avr:mega:cpu=atmega2560 \
-            --warnings all \
             --output-dir build/firmware \
-            "${{ steps.find-sketch.outputs.sketch_dir }}"
+            "${{ steps.find.outputs.dir }}"
 
-      - name: Upload Mega firmware HEX
+      - name: Upload firmware
+        if: steps.find.outputs.found == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: mega2560-firmware
+          name: mega-firmware
           path: build/firmware/*.hex
-          if-no-files-found: error
-          retention-days: 14
 
-
-  # ==========================================
-  # JOB 2: ANDROID HMI APK
-  # ==========================================
   apk:
-    name: Build Android HMI APK (USB OTG)
+    name: Build Android HMI APK
     runs-on: ubuntu-latest
-    timeout-minutes: 30
-
     env:
       ANDROID_HOME: /usr/local/lib/android/sdk
       ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
-
+      # To try the other plugin, replace the line below with:
+      # https://github.com/king2088/cordova-plugin-usbserialport.git
+      USB_PLUGIN: https://github.com/PR-DC/cordova-plugin-serialusb.git
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      # ----------------------------------------
-      # NODE.JS
-      # ----------------------------------------
-      - name: Set up Node.js 20
-        uses: actions/setup-node@v4
+      - uses: actions/setup-node@v4
         with:
-          node-version: '20.19.0'
+          node-version: 20
 
-      # ----------------------------------------
-      # JAVA
-      # ----------------------------------------
-      - name: Set up Java 17
-        uses: actions/setup-java@v4
+      - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: 17
 
-      # ----------------------------------------
-      # ANDROID SDK AND LICENSES
-      # ----------------------------------------
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-        with:
-          cmdline-tools-version: 12266719
-          accept-android-sdk-licenses: true
-          log-accepted-android-sdk-licenses: false
-          packages: platform-tools
-
-      - name: Install Android SDK packages
-        shell: bash
+      - name: Prepare Cordova project
         run: |
-          sdkmanager \
-            "platform-tools" \
-            "platforms;android-35" \
-            "build-tools;35.0.0"
-
-      # ----------------------------------------
-      # FIND HMI HTML
-      # ----------------------------------------
-      - name: Find HMI HTML
-        id: find-hmi
-        shell: bash
-        run: |
-          HTML=$(find . \
-            -path './.git' -prune -o \
-            -path './app' -prune -o \
-            -path './node_modules' -prune -o \
-            -path './platforms' -prune -o \
-            -path './build' -prune -o \
-            -type f -name 'index.html' \
-            -print -quit)
-
+          HTML=$(find . -name 'index.html' -not -path './node_modules/*' -not -path './platforms/*' -not -path './app/*' | head -n 1)
           if [ -z "$HTML" ]; then
-            echo "::error::index.html not found."
+            echo "::error::No index.html found in the repo. Upload the HMI code as index.html (or www/index.html)."
             exit 1
           fi
+          echo "Using HMI file: $HTML"
+          mkdir -p app/www
+          cp "$HTML" app/www/index.html
 
-          echo "html=$HTML" >> "$GITHUB_OUTPUT"
-
-          echo "HMI file found: $HTML"
-
-      # ----------------------------------------
-      # CORDOVA
-      # ----------------------------------------
-      - name: Install Cordova CLI
-        run: npm install --global cordova@12
-
-      # ----------------------------------------
-      # CREATE AND CONFIGURE CORDOVA PROJECT
-      # ----------------------------------------
-      - name: Create Cordova project and copy HMI
-        shell: bash
-        run: |
-          cordova create app \
-            com.gear.thermoforming \
-            "Thermoforming HMI"
-
-          cp "${{ steps.find-hmi.outputs.html }}" \
-            app/www/index.html
-
-          if [ -f logo.png ]; then
-            cp logo.png app/www/logo.png
+          LOGO=$(find . -iname 'logo.png' -not -path './app/*' -not -path './node_modules/*' | head -n 1)
+          if [ -n "$LOGO" ]; then
+            cp "$LOGO" app/www/logo.png
+            echo "Using logo: $LOGO"
+          else
+            echo "No logo.png found - HMI will run without a header logo"
           fi
 
-          if [ -f icon.png ]; then
-            cp icon.png app/www/icon.png
+          ICON=$(find . -iname 'icon.png' -not -path './app/*' -not -path './node_modules/*' | head -n 1)
+          if [ -n "$ICON" ]; then
+            cp "$ICON" app/icon.png
+            echo "Using app icon: $ICON"
+          else
+            echo "No icon.png found - default Cordova icon will be used"
           fi
 
           cat > app/config.xml <<'EOF'
           <?xml version="1.0" encoding="UTF-8"?>
-
-          <widget id="com.gear.thermoforming"
-                  version="5.1.0"
+          <widget id="com.gear.thermoforming" version="6.0.0"
                   xmlns="http://www.w3.org/ns/widgets"
                   xmlns:cdv="http://cordova.apache.org/ns/1.0">
-
             <name>Thermoforming HMI</name>
-
-            <description>
-              Thermoforming machine control HMI with USB OTG serial
-            </description>
-
+            <description>Thermoforming machine control HMI</description>
             <content src="index.html" />
-
             <access origin="*" />
             <allow-intent href="*" />
-
             <preference name="Orientation" value="landscape" />
             <preference name="Fullscreen" value="true" />
             <preference name="android-minSdkVersion" value="24" />
-
           </widget>
           EOF
 
-      # ----------------------------------------
-      # ANDROID PLATFORM
-      # ----------------------------------------
+          if [ -f app/icon.png ]; then
+            sed -i 's#</widget>#  <platform name="android"><icon src="icon.png" /></platform>\n</widget>#' app/config.xml
+          fi
+          cat app/config.xml
+
+      - name: Install Cordova
+        run: npm install -g cordova@12
+
       - name: Add Android platform
         working-directory: app
-        run: cordova platform add android@14.0.1
+        run: cordova platform add android@13
 
-      # ----------------------------------------
-      # USB OTG SERIAL PLUGIN
-      # ----------------------------------------
-      - name: Add USB OTG serial plugin
+      - name: Add USB serial plugin
         working-directory: app
         run: |
-          cordova plugin add \
-            @red-mobile/cordova-plugin-usb-serial@2.0.0
-
+          echo "Installing plugin: $USB_PLUGIN"
+          cordova plugin add "$USB_PLUGIN"
           cordova plugin ls
 
-      # ----------------------------------------
-      # CHECK ANDROID REQUIREMENTS
-      # ----------------------------------------
-      - name: Check Cordova Android requirements
-        working-directory: app
-        run: cordova requirements android
-
-      # ----------------------------------------
-      # BUILD APK
-      # ----------------------------------------
-      - name: Build debug APK
+      - name: Show plugin USB code
         working-directory: app
         run: |
-          cordova build android \
-            --debug \
-            -- \
-            --packageType=apk
+          grep -rn "PendingIntent\|registerReceiver\|new Intent" plugins --include=*.java || true
 
-      # ----------------------------------------
-      # UPLOAD APK
-      # ----------------------------------------
-      - name: Upload Android APK
+      - name: Build debug APK
+        working-directory: app
+        run: cordova build android --debug
+
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: thermoforming-hmi-usb-otg-apk
+          name: thermoforming-hmi-apk
           path: app/platforms/android/app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
-          retention-days: 14

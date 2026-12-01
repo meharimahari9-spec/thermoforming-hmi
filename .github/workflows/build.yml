@@ -24,13 +24,15 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
       - name: Install Android SDK 33 components
         run: |
-          yes | sdkmanager --licenses > /dev/null 2>&1 || true
-          sdkmanager "platforms;android-33" "build-tools;33.0.2"
+          SDK_BIN="$ANDROID_HOME/cmdline-tools/latest/bin"
+          if [ ! -d "$SDK_BIN" ]; then
+            SDK_BIN=$(find "$ANDROID_HOME/cmdline-tools" -name "sdkmanager" -exec dirname {} \; | head -n 1)
+          fi
+          echo "$SDK_BIN" >> $GITHUB_PATH
+          yes | "$SDK_BIN/sdkmanager" --licenses > /dev/null 2>&1 || true
+          "$SDK_BIN/sdkmanager" "platforms;android-33" "build-tools;33.0.2"
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4

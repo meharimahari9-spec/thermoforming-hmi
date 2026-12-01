@@ -2,11 +2,15 @@ name: Build HMI APK and Mega firmware
 
 on:
   push:
-    branches: [main]
+    branches: [ "main" ]
   pull_request:
+    branches: [ "main" ]
   workflow_dispatch:
 
 jobs:
+  # ============================================================
+  # JOB 1: Compile Arduino Mega firmware
+  # ============================================================
   firmware:
     name: Compile Arduino Mega sketch
     runs-on: ubuntu-latest
@@ -16,7 +20,7 @@ jobs:
       - name: Find Arduino sketch
         id: find
         run: |
-          INO=$(find . -name '*.ino' | head -n 1)
+          INO=$(find . -name '*.ino' -not -path './node_modules/*' | head -n 1)
           if [ -z "$INO" ]; then
             echo "found=false" >> "$GITHUB_OUTPUT"
             echo "No .ino file in repo - skipping firmware build"
@@ -54,8 +58,11 @@ jobs:
           name: mega-firmware
           path: build/firmware/*.hex
 
+  # ============================================================
+  # JOB 2: Build Android HMI APK
+  # ============================================================
   apk:
-    name: Build Android HMI APK (target SDK 30)
+    name: Build Android HMI APK
     runs-on: ubuntu-latest
     env:
       ANDROID_HOME: /usr/local/lib/android/sdk
@@ -66,21 +73,29 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: '20'
+
+      # ✅ FIX: Java 17 (replaces default Java 11)
+      - name: Setup Java JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Verify Java version
+        run: |
+          java -version
+          echo "JAVA_HOME=$JAVA_HOME"
 
       - name: Install Android SDK 30 components
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-30" "build-tools;30.0.3" || true
 
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 11
-
+      # Use Gradle 8.7 (compatible with JDK 17 and cordova-android)
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: 7.6.4
+          gradle-version: '8.7'
 
       - name: Check tool versions
         run: |
@@ -89,8 +104,8 @@ jobs:
 
       - name: Prepare Cordova project
         run: |
-          echo "=== Files in repo ==="
-          find . -maxdepth 2 -type f -name '*.html' -o -name '*.ino' -o -name '*.png' | grep -v node_modules | grep -v platforms || true
+          echo "=== Looking for index.html ==="
+          find . -name 'index.html' -not -path './node_modules/*' -not -path './platforms/*' -not -path './app/*' || true
 
           HTML=""
           BEST=0
@@ -100,13 +115,13 @@ jobs:
             echo "Found $f (version v$v)"
             if [ "$v" -gt "$BEST" ]; then BEST=$v; HTML=$f; fi
           done
-          
+
           if [ -z "$HTML" ]; then
             echo "::error::No index.html found in the repo."
             exit 1
           fi
           echo "Using HMI file: $HTML (v$BEST)"
-          
+
           mkdir -p app/www
           cp "$HTML" app/www/index.html
 
@@ -127,7 +142,7 @@ jobs:
           cat > app/package.json <<'EOF'
           {
             "name": "com.gear.thermoforming",
-            "version": "8.0.0",
+            "version": "9.1.0",
             "displayName": "Thermoforming HMI",
             "cordova": {
               "platforms": ["android"],
@@ -140,11 +155,11 @@ jobs:
 
           cat > app/config.xml <<'EOF'
           <?xml version="1.0" encoding="UTF-8"?>
-          <widget id="com.gear.thermoforming" version="8.0.0"
+          <widget id="com.gear.thermoforming" version="9.1.0"
                   xmlns="http://www.w3.org/ns/widgets"
                   xmlns:cdv="http://cordova.apache.org/ns/1.0">
             <name>Thermoforming HMI</name>
-            <description>Thermoforming machine control HMI</description>
+            <description>Thermoforming machine control HMI v9.1</description>
             <content src="index.html" />
             <access origin="*" />
             <allow-intent href="*" />
@@ -158,7 +173,7 @@ jobs:
           if [ -f app/icon.png ]; then
             sed -i 's#</widget>#  <platform name="android"><icon src="icon.png" /></platform>\n</widget>#' app/config.xml
           fi
-          
+
           echo "=== Created files ==="
           ls -la app/
           cat app/config.xml
@@ -166,9 +181,9 @@ jobs:
       - name: Install Cordova
         run: npm install -g cordova@12
 
-      - name: Add Android platform 10
+      - name: Add Android platform
         working-directory: app
-        run: cordova platform add android@10.1.2
+        run: cordova platform add android@12
 
       - name: Add USB serial plugin
         working-directory: app
@@ -183,6 +198,10 @@ jobs:
       - name: Build debug APK
         working-directory: app
         run: cordova build android --debug
+        env:
+          JAVA_HOME: ${{ env.JAVA_HOME }}
+          ANDROID_HOME: /usr/local/lib/android/sdk
+          ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
 
       - name: Upload APK
         uses: actions/upload-artifact@v4

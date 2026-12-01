@@ -102,7 +102,7 @@ button.chip{color:var(--tx)} button.chip b{color:var(--yel)}
 <div id="app">
  <div id="top" class="card">
   <img id="logo" src="logo.png" alt="" onerror="this.style.display='none'">
-  <div><h1>GEAR ELECTROMECHANICAL ENGINEERING<small>Thermoforming machine control  ·  v8</small></h1></div>
+  <div><h1>GEAR ELECTROMECHANICAL ENGINEERING<small>Thermoforming machine control  ·  v9</small></h1></div>
   <div class="sp"></div>
   <button class="chip" id="modeChip" type="button">MODE <b id="modeTxt">SELECT</b></button>
   <span class="chip" id="usbChip" style="cursor:pointer"><i id="usbDot"></i><span id="usbTxt">USB</span></span>
@@ -456,22 +456,26 @@ setInterval(()=>{
   }
   updateModeChip();cycShow();
  }},500);
-/* ---- USB connection: tries several drivers, shows the real error, retries by itself ---- */
-const DRIVERS=[{},{driver:'Ch34xSerialDriver'},{driver:'CdcAcmSerialDriver'},{driver:'FtdiSerialDriver'}];
-let connecting=false,lastErr='',usbSince=0,connTimer=null,dl=[];const T0=Date.now();
-function dlog(t){dl.push(new Date().toLocaleTimeString()+'  '+t);if(dl.length>10)dl.shift()}
+
+/* ---- USB connection (v9): persistent step log, limited auto-tries, manual driver buttons ---- */
+let prevLog=[];try{prevLog=JSON.parse(localStorage.getItem('usbLog')||'[]')}catch(e){}
+let dl=[];
+let connecting=false,lastErr='',usbSince=0,connTimer=null,firstData=false,autoTries=0;const T0=Date.now();
+function dlog(t){
+ dl.push(new Date().toLocaleTimeString()+'  '+t);
+ if(dl.length>14)dl.shift();
+ try{localStorage.setItem('usbLog',JSON.stringify(dl))}catch(e){}
+}
+dlog('--- app start v9 ---');
+/* did the previous run die in the middle of a USB step? */
+const crashed=prevLog.length>0&&/STEP [1-6]\b/.test(prevLog[prevLog.length-1]);
+const _onData=onData;
+onData=function(b){if(!firstData){firstData=true;dlog('STEP 7 data received')}_onData(b)};
+
 function usbFail(t){
  connecting=false;clearTimeout(connTimer);$('usbTxt').textContent='USB retry';dlog('FAIL: '+t);
  if(!running){$('msg').style.display='block';$('msg').style.background='#6a1f2b';
-  $('msg').textContent='USB not connected: '+t+'. Plug the Mega in with an OTG cable, then tap the USB button.'}
-}
-function usbConnect(){
- ensureSerial();
- if(usb||connecting)return;
- if(!window.serial){dlog('USB plugin not loaded yet');if(Date.now()-T0>15000)usbFail('USB plugin not loaded');return}
- connecting=true;lastErr='';$('usbTxt').textContent='USB connecting';dlog('connecting...');
- clearTimeout(connTimer);connTimer=setTimeout(()=>{if(connecting)usbFail(String(lastErr||'no answer from the USB plugin (permission window not answered?)'))},12000);
- tryDriver(0);
+  $('msg').textContent='USB not connected: '+t+'. Tap the USB button.'}
 }
 /* Some plugins take (opts, ok, err), others only (ok, err) */
 function reqPerm(opts,ok,err){
@@ -480,45 +484,64 @@ function reqPerm(opts,ok,err){
   else serial.requestPermission(ok,err);
  }catch(e){err(e)}
 }
-function tryDriver(i){
- if(i>=DRIVERS.length){usbFail(String(lastErr||'no USB device found'));return}
- dlog('try '+(DRIVERS[i].driver||'default driver'));
+function usbConnect(drv){
+ ensureSerial();
+ if(usb||connecting)return;
+ if(!window.serial){dlog('USB plugin not loaded yet');return}
+ connecting=true;lastErr='';$('usbTxt').textContent='USB connecting';
+ clearTimeout(connTimer);
+ connTimer=setTimeout(()=>{if(connecting)usbFail(String(lastErr||'no answer from the USB plugin'))},15000);
+ const opts=(typeof drv==='string'&&drv)?{driver:drv}:{};
+ dlog('STEP 1 requestPermission '+(opts.driver||'default'));
  try{
-  reqPerm(DRIVERS[i],()=>{
-   dlog('permission ok');
+  reqPerm(opts,()=>{
+   dlog('STEP 2 permission ok');
+   dlog('STEP 3 open 9600');
    serial.open({baudRate:9600},()=>{
-    connecting=false;clearTimeout(connTimer);usb=true;usbSince=Date.now();dlog('port open');
+    connecting=false;clearTimeout(connTimer);usb=true;usbSince=Date.now();
+    dlog('STEP 4 port open');
     $('usbTxt').textContent='USB';$('usbDot').style.background='var(--go)';
     if(!doneShown&&!fault&&!running)$('msg').style.display='none';
+    dlog('STEP 5 register read');
     try{
      if(serial.registerReadCallback)serial.registerReadCallback(onData,e=>dlog('read cb error '+e));
      else if(serial.readListener)serial.readListener(onData,e=>dlog('read cb error '+e));
      else dlog('no read API in plugin');
     }catch(e){dlog('read register: '+e)}
+    dlog('STEP 6 read registered');
     send('STATUS');
     if(!running&&!fault)idleText();
-   },e=>{lastErr=e;dlog('open error: '+e);tryDriver(i+1)});
-  },e=>{lastErr=e;dlog('permission error: '+e);tryDriver(i+1)});
- }catch(e){lastErr=e;dlog('exception: '+e);tryDriver(i+1)}
+   },e=>{lastErr=e;usbFail('open error: '+e)});
+  },e=>{lastErr=e;usbFail('permission error: '+e)});
+ }catch(e){lastErr=e;usbFail('exception: '+e)}
 }
 function usbDiag(){
  ensureSerial();
  const age=lastRx?Math.round((Date.now()-lastRx)/1000)+' s ago':'never';
  const esc=t=>String(t).replace(/&/g,'&amp;').replace(/</g,'&lt;');
  open(`<h3>USB status</h3>
- <div style="font-size:15px;line-height:1.6">App version: <b>v8</b><br>USB plugin loaded: <b>${window.serial?'yes':'NO'}</b><br>Port open: <b>${usb?'yes':'no'}</b><br>Data from the Mega: <b>${live?'yes':'no'}</b> (last: ${age})<br>Selected mode: <b>${esc(modeName())}</b><br>Controller may be running: <b>${controllerMayRun?'yes':'no'}</b><br>Last error: <b>${esc(lastErr||'-')}</b></div>
- <div style="font:12px monospace;background:#0b1522;border-radius:8px;padding:8px;margin-top:8px;white-space:pre-wrap;max-height:130px;overflow:auto">${esc(dl.join('\n')||'-')}</div>
- <div class="acts"><button id="c">Close</button><button class="ok" id="rc2">Reconnect</button></div>`,720);
- $('c').onclick=close;$('rc2').onclick=()=>{usb=false;connecting=false;clearTimeout(connTimer);close();usbConnect()};
+ <div style="font-size:15px;line-height:1.5">App v9 · Plugin loaded: <b>${window.serial?'yes':'NO'}</b> · Port open: <b>${usb?'yes':'no'}</b> · Data: <b>${live?'yes':'no'}</b> (${age})<br>Last error: <b>${esc(lastErr||'-')}</b></div>
+ <div style="font:11px monospace;background:#0b1522;border-radius:8px;padding:6px;margin-top:6px;white-space:pre-wrap;max-height:90px;overflow:auto">PREVIOUS RUN:\n${esc(prevLog.slice(-8).join('\n')||'-')}</div>
+ <div style="font:11px monospace;background:#0b1522;border-radius:8px;padding:6px;margin-top:6px;white-space:pre-wrap;max-height:70px;overflow:auto">THIS RUN:\n${esc(dl.slice(-5).join('\n')||'-')}</div>
+ <div class="acts"><button id="c">Close</button><button class="ok" id="rc2">Connect</button></div>
+ <div class="acts"><button id="rc3">CH340</button><button id="rc4">CDC (16U2)</button></div>`,720);
+ const go=d=>()=>{usb=false;connecting=false;clearTimeout(connTimer);close();usbConnect(d)};
+ $('c').onclick=close;$('rc2').onclick=go();$('rc3').onclick=go('Ch34xSerialDriver');$('rc4').onclick=go('CdcAcmSerialDriver');
 }
 $('usbChip').onclick=usbDiag;
-document.addEventListener('deviceready',()=>{dlog('deviceready');usbConnect()},false);
+document.addEventListener('deviceready',()=>{
+ dlog('deviceready');
+ if(crashed){
+  const last=prevLog[prevLog.length-1].replace(/^.*?(STEP)/,'$1');
+  $('msg').style.display='block';$('msg').style.background='#6a1f2b';
+  $('msg').textContent='Last run closed at '+last+'. Auto-connect off. Tap USB.';
+ }else setTimeout(usbConnect,1500);
+},false);
 setInterval(()=>{
- if(usb&&!live&&Date.now()-usbSince>8000){usb=false;dlog('no data from the Mega, reconnecting');try{serial.close(()=>{},()=>{})}catch(e){}}   /* cable pulled or no data: reconnect */
+ if(usb&&!live&&Date.now()-usbSince>8000){usb=false;dlog('no data from the Mega');try{serial.close(()=>{},()=>{})}catch(e){}}
  ensureSerial();
- if(!usb&&!connecting&&window.serial)usbConnect();
- else if(!window.serial&&Date.now()-T0>15000&&!connecting)usbConnect();
-},3000);
+ if(!crashed&&!usb&&!connecting&&window.serial&&autoTries<3&&Date.now()-T0>8000){autoTries++;usbConnect()}
+},10000);
 
 /* fit the whole screen: fixed 1160px design width, scaled to the window, rotated if upright */
 function fit(){

@@ -108,12 +108,12 @@ jobs:
           find . -name 'index.html' -not -path './node_modules/*' -not -path './platforms/*' -not -path './app/*' || true
 
           HTML=""
-          BEST=0
+          BEST="0"
           for f in $(find . -name 'index.html' -not -path './node_modules/*' -not -path './platforms/*' -not -path './app/*'); do
             v=$(grep -oP 'v\K[0-9]+(\.[0-9]+)?' "$f" 2>/dev/null | head -n 1)
             v=${v:-0}
             echo "Found $f (version v$v)"
-            if [ "$v" -gt "$BEST" ]; then BEST=$v; HTML=$f; fi
+            if awk "BEGIN {exit !($v >= $BEST)}"; then BEST=$v; HTML=$f; fi
           done
 
           if [ -z "$HTML" ]; then
@@ -209,5 +209,5 @@ jobs:
           name: thermoforming-hmi-apk
           path: |
             app/platforms/android/app/build/outputs/apk/debug/app-debug.apk
-            app/platforms/android/build/outputs/apk/debug/android-debug.apk
+            app/platforms/android/app/build/outputs/apk/debug/android-debug.apk
           if-no-files-found: error

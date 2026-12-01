@@ -9,14 +9,14 @@ on:
 
 jobs:
   firmware:
-    name: Compile Arduino Mega 2560 firmware
+    name: Compile Arduino Mega 2560
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Find and prepare Arduino sketch
+      - name: Find Arduino sketch
         id: find
         shell: bash
         run: |
@@ -29,7 +29,7 @@ jobs:
             -print -quit)
 
           if [ -z "$INO" ]; then
-            echo "::error::No Arduino .ino sketch found"
+            echo "::error::No Arduino .ino file found"
             exit 1
           fi
 
@@ -41,8 +41,7 @@ jobs:
           cp -a "$SRC_DIR/." "$STAGE/"
 
           echo "dir=$STAGE" >> "$GITHUB_OUTPUT"
-          echo "Sketch: $INO"
-          echo "Prepared folder: $STAGE"
+          echo "Sketch found: $INO"
 
       - name: Install Arduino CLI
         uses: arduino/setup-arduino-cli@v2
@@ -52,7 +51,7 @@ jobs:
           arduino-cli core update-index
           arduino-cli core install arduino:avr
 
-      - name: Compile for Arduino Mega 2560
+      - name: Compile Mega 2560 firmware
         run: |
           mkdir -p build/firmware
 
@@ -86,7 +85,7 @@ jobs:
         with:
           node-version: 20
 
-      - name: Install Android SDK 30
+      - name: Install Android SDK
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
 
@@ -101,17 +100,19 @@ jobs:
           distribution: temurin
           java-version: 11
 
-      - name: Check Java version
+      - name: Check Java
         run: java -version
 
-      - name: Prepare Cordova project
+      - name: Install Cordova
+        run: npm install -g cordova@12
+
+      - name: Prepare HMI files
         shell: bash
         run: |
           mapfile -d '' HTML_FILES < <(
             find . -type f -name 'index.html' \
               -not -path './.git/*' \
               -not -path './app/*' \
-              -not -path './build/*' \
               -not -path './node_modules/*' \
               -not -path './platforms/*' \
               -print0
@@ -126,7 +127,7 @@ jobs:
 
             v=${v:-0}
 
-            echo "Found: $f (version v$v)"
+            echo "Found HMI: $f (v$v)"
 
             if [ "$v" -gt "$BEST" ]; then
               BEST=$v
@@ -135,11 +136,9 @@ jobs:
           done
 
           if [ -z "$HTML" ]; then
-            echo "::error::No HMI index.html found"
+            echo "::error::No index.html found"
             exit 1
           fi
-
-          echo "Selected HMI: $HTML (v$BEST)"
 
           mkdir -p app/www
           cp "$HTML" app/www/index.html
@@ -153,7 +152,6 @@ jobs:
 
           if [ -n "$LOGO" ]; then
             cp "$LOGO" app/www/logo.png
-            echo "Logo copied: $LOGO"
           else
             echo "WARNING: No logo PNG found"
           fi
@@ -167,7 +165,6 @@ jobs:
 
           if [ -n "$ICON" ]; then
             cp "$ICON" app/icon.png
-            echo "Icon copied: $ICON"
           else
             echo "WARNING: No app icon found"
           fi
@@ -183,7 +180,6 @@ jobs:
             <description>Thermoforming machine control HMI</description>
 
             <content src="index.html" />
-
             <access origin="*" />
             <allow-intent href="*" />
 
@@ -198,19 +194,16 @@ jobs:
             sed -i 's#</widget>#  <platform name="android"><icon src="icon.png" /></platform>\n</widget>#' app/config.xml
           fi
 
-          echo "=== Cordova config ==="
-          cat app/config.xml
-
-      - name: Install Cordova
-        run: npm install -g cordova@12
+      - name: Create Cordova project
+        working-directory: .
+        run: |
+          mkdir -p app
+          cd app
+          npm init -y
 
       - name: Add Android platform
         working-directory: app
         run: cordova platform add android@10.1.2
-
-      - name: Check Gradle Wrapper
-        working-directory: app/platforms/android
-        run: ./gradlew --version
 
       - name: Add USB serial plugin
         working-directory: app

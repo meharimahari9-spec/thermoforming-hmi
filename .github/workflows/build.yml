@@ -33,10 +33,16 @@ jobs:
         with:
           node-version: '20'
 
-      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
 
+      # The runner already has the Android SDK; just add the parts Cordova needs.
       - name: Install Android SDK parts
-        run: sdkmanager "platforms;android-34" "build-tools;34.0.0"
+        run: |
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" "platform-tools" "platforms;android-34" "build-tools;34.0.0"
 
       - name: Install Cordova
         run: npm install -g cordova@12

@@ -127,7 +127,7 @@ jobs:
 
           cat > app/config.xml <<'EOF'
           <?xml version="1.0" encoding="UTF-8"?>
-          <widget id="com.gear.thermoforming" version="8.0.0"
+          <widget id="com.gear.thermoforming" version="9.0.0"
                   xmlns="http://www.w3.org/ns/widgets"
                   xmlns:cdv="http://cordova.apache.org/ns/1.0">
             <name>Thermoforming HMI</name>
@@ -164,6 +164,18 @@ jobs:
         working-directory: app
         run: |
           grep -rn "PendingIntent\|registerReceiver\|new Intent" plugins --include=*.java || true
+
+      # SDK 30 does not know the newer constants (added in API 31/33).
+      # Replace them with their numeric values so the plugin compiles.
+      - name: Patch newer Android constants for SDK 30
+        working-directory: app
+        run: |
+          FILES=$(grep -rlE "FLAG_MUTABLE|RECEIVER_NOT_EXPORTED|RECEIVER_EXPORTED" platforms/android/app/src/main/java || true)
+          for f in $FILES; do
+            echo "Patching $f"
+            sed -i 's/PendingIntent\.FLAG_MUTABLE/33554432/g; s/Context\.RECEIVER_NOT_EXPORTED/4/g; s/Context\.RECEIVER_EXPORTED/2/g' "$f"
+            grep -n "33554432" "$f" || true
+          done
 
       - name: Build debug APK
         working-directory: app

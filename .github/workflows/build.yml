@@ -68,8 +68,9 @@ jobs:
         working-directory: app
         run: |
           # targetSdk 30 avoids the Android 12/14 USB-permission crash in the
-          # cordovarduino plugin. The APK is installed directly, not via Play Store.
-          sed -i 's#</widget>#    <preference name="android-targetSdkVersion" value="30" />\n    <preference name="Orientation" value="landscape" />\n    <preference name="Fullscreen" value="true" />\n</widget>#' config.xml
+          # cordovarduino plugin. compileSdk stays 34 because the AndroidX libraries need it.
+          # The APK is installed directly, not via Play Store.
+          sed -i 's#</widget>#    <preference name="android-targetSdkVersion" value="30" />\n    <preference name="android-compileSdkVersion" value="34" />\n    <preference name="Orientation" value="landscape" />\n    <preference name="Fullscreen" value="true" />\n</widget>#' config.xml
           cat config.xml
 
       - name: Add Android platform and USB plugin

@@ -102,7 +102,7 @@ button.chip{color:var(--tx)} button.chip b{color:var(--yel)}
 <div id="app">
  <div id="top" class="card">
   <img id="logo" src="logo.png" alt="" onerror="this.style.display='none'">
-  <div><h1>GEAR ELECTROMECHANICAL ENGINEERING<small>Thermoforming machine control  ·  v11</small></h1></div>
+  <div><h1>GEAR ELECTROMECHANICAL ENGINEERING<small>Thermoforming machine control  ·  v12</small></h1></div>
   <div class="sp"></div>
   <button class="chip" id="modeChip" type="button">MODE <b id="modeTxt">SELECT</b></button>
   <span class="chip" id="usbChip" style="cursor:pointer"><i id="usbDot"></i><span id="usbTxt">USB</span></span>
@@ -371,14 +371,13 @@ function send(cmd){try{ensureSerial();if(usb&&window.serial)serial.write(cmd+'\n
 function sendCfg(){send(S.timeSource==='POT'?'POTMODE':'HMIMODE');send('CFG,'+S.vac+','+S.fan+','+S.target+','+S.pcs)}
 
 /* ---- decode whatever the plugin delivers: string, hex string, ArrayBuffer, typed array, number array, {data:..} ---- */
-let rxCount=0,rawSample='',hexMode=false;
+let rxCount=0,rawSample='',hexMode=false,dataSrc='';
 function bytesToText(u8){
  try{return new TextDecoder().decode(u8)}catch(e){let o='';for(let i=0;i<u8.length;i++)o+=String.fromCharCode(u8[i]);return o}
 }
 function toText(x){
  if(x==null)return '';
  if(typeof x==='string'){
-  /* a plain protocol chunk always has a comma or letters outside A-F; a pure "hex pairs" chunk is hex-encoded bytes */
   if(!hexMode&&/^(?:[0-9A-Fa-f]{2}\s?){2,}$/.test(x.trim())&&/2C|0A|0D/i.test(x)){hexMode=true;dlog('data looks like HEX text')}
   if(hexMode){let o='';const h=x.replace(/[^0-9A-Fa-f]/g,'');for(let i=0;i+1<h.length;i+=2)o+=String.fromCharCode(parseInt(h.substr(i,2),16));return o}
   return x;
@@ -402,7 +401,20 @@ function sampleOf(x){
   return (Array.isArray(x)?'Array ':'object ')+JSON.stringify(x).slice(0,40);
  }catch(e){return typeof x}
 }
-function onData(buf){
+function isEmpty(x){
+ if(x==null||x==='')return true;
+ if(typeof x==='object'){
+  if(x.byteLength===0)return true;
+  if(typeof x.length==='number'&&x.length===0)return true;
+ }
+ return false;
+}
+/* src: 'L' = readListener, 'R' = read() polling. The first source that delivers data wins; the other is ignored. */
+function onData(buf,src){
+ if(isEmpty(buf))return;
+ src=src||'L';
+ if(dataSrc&&dataSrc!==src)return;
+ if(!dataSrc){dataSrc=src;dlog('data source: '+(src==='L'?'readListener':'read() polling'))}
  rxCount++;
  if(rxCount<=3){rawSample=sampleOf(buf);dlog('RAW#'+rxCount+' '+rawSample)}
  if(!firstData){firstData=true;dlog('STEP 7 data received')}
@@ -412,6 +424,10 @@ function onData(buf){
  if(rx.length>400)rx='';
 }
 function gotLine(l){
+ /* drop any stray bytes in front of the real message */
+ const m=l.match(/[PSE],.*$/);
+ if(!m)return;
+ l=m[0];
  const p=l.split(',');
  if(p[0]==='P'&&p.length>=7){
   lastRx=Date.now();
@@ -444,7 +460,8 @@ function applyLive(){
  if(!modeSynced&&selectedMode&&!running){send('MODE,'+selectedMode);modeSynced=true}
  $('tempSim').style.display='none';$('tempLive').style.display='';
  $('tempLiveV').textContent=mach.tr?'READY':'WARMING';$('tempLiveV').style.color=mach.tr?'var(--go)':'#ff7a59';
- $('usbDot').style.background='var(--go)';$('usbTxt').textContent='USB';
+ /* 1) top USB dot -> green */
+ $('usbDot').style.background='#38e2a0';$('usbTxt').textContent='USB';
  const st=mach.st,o=[];BITS.forEach((n,i)=>{if(n&&((mach.out>>i)&1))o.push(n)});
  const idle=(st===0||st===15),flt=(st===16||st===17);
  const clearSteps=()=>{STEPS.forEach((_,i)=>$('s'+i).className='');$('bar').firstChild.style.width='0'};
@@ -457,8 +474,8 @@ function applyLive(){
   $('msg').textContent=st===17?'POWER RECOVERY: machine was stopped mid-cycle. Press STOP to reset.':(faultNames[mach.fault]||('Controller fault '+mach.fault))+'. Press STOP to reset.';
   $('bStart').disabled=true;$('bSet').disabled=true;updateModeChip();return}
  if(fault){fault=false;if(!doneShown)$('msg').style.display='none'}
- /* first live data: clear the red/amber warning and show the green "connected" banner */
- if(!wasLive&&idle&&!running&&!controllerMayRun&&!doneShown){
+ /* 2) first live data: right-side banner -> green */
+ if(!wasLive&&!running&&!controllerMayRun&&!doneShown){
   $('msg').style.display='block';$('msg').style.background='#164c3d';
   $('msg').textContent='Arduino Mega connected \u2014 Live controller data active. Ready to START.';
  }
@@ -467,6 +484,7 @@ function applyLive(){
   if(!autoRun){
    running=false;controllerMayRun=false;paint({o});clearSteps();
    if(!doneShown){$('step').textContent=st===0?'Waiting for home':'Idle';$('step').style.color='var(--blue)'}
+   /* 3) START CYCLE -> enabled */
    setState('READY');$('bStart').disabled=false;$('bSet').disabled=false;
    updateModeChip();
   }else{$('step').textContent=st===0?'Waiting for home':'Next cycle';$('step').style.color='var(--blue)'}
@@ -500,27 +518,37 @@ setInterval(()=>{
   updateModeChip();cycShow();
  }},500);
 
-/* ---- USB connection (v11) ----
+/* ---- USB connection (v12) ----
    - tries the default driver first, then CDC (official Mega, ATmega16U2), CH340 (clones), CP210x, FTDI
    - opens 9600 baud (= Serial.begin(9600) in the sketch) with DTR+RTS
-   - waits ~2.2 s for the Mega to finish its auto-reset, then sends STATUS every second until data arrives
-   - re-registers the read listener once if nothing arrived after 4 s
+   - readListener is registered inside the open() success callback
+   - a read() poll every 100 ms runs as a fallback until the listener delivers data
+   - first STATUS request 2 s after the port opens (the Mega auto-resets on open), then once a second until data arrives
    - every step is saved to the phone, so a crash shows where it died on the next start */
 let prevLog=[];try{prevLog=JSON.parse(localStorage.getItem('usbLog')||'[]')}catch(e){}
 let dl=[];
-let connecting=false,lastErr='',usbSince=0,connTimer=null,firstData=false,autoTries=0,reReg=false;const T0=Date.now();
+let connecting=false,lastErr='',usbSince=0,connTimer=null,firstData=false,autoTries=0,reReg=false,pollTimer=null;const T0=Date.now();
 const DRIVER_SEQ=['','CdcAcmSerialDriver','Ch34xSerialDriver','Cp21xxSerialDriver','FtdiSerialDriver'];
 function dlog(t){
  dl.push(new Date().toLocaleTimeString()+'  '+t);
  if(dl.length>16)dl.shift();
  try{localStorage.setItem('usbLog',JSON.stringify(dl))}catch(e){}
 }
-dlog('--- app start v11 ---');
+dlog('--- app start v12 ---');
 /* did the previous run die in the middle of a USB step? */
 const crashed=prevLog.length>0&&/STEP [1-6]\b/.test(prevLog[prevLog.length-1]);
 
+function stopPolling(){clearInterval(pollTimer);pollTimer=null}
+function startPolling(){
+ stopPolling();
+ if(typeof serial.read!=='function'){dlog('no read() in plugin');return}
+ pollTimer=setInterval(()=>{
+  if(!usb||dataSrc==='L')return;
+  try{serial.read(b=>onData(b,'R'),()=>{})}catch(e){}
+ },100);
+}
 function usbFail(t){
- connecting=false;clearTimeout(connTimer);
+ connecting=false;clearTimeout(connTimer);stopPolling();
  $('usbTxt').textContent='USB';$('usbDot').style.background='var(--red)';dlog('FAIL: '+t);
  if(!running){$('msg').style.display='block';$('msg').style.background='#6a1f2b';
   $('msg').textContent='USB not connected: '+t+'. Tap the USB button.'}
@@ -536,7 +564,7 @@ function usbConnect(drv){
  ensureSerial();
  if(usb||connecting)return;
  if(!window.serial){dlog('USB plugin not loaded yet');return}
- connecting=true;lastErr='';firstData=false;rx='';rxCount=0;rawSample='';reReg=false;
+ connecting=true;lastErr='';firstData=false;rx='';rxCount=0;rawSample='';reReg=false;dataSrc='';stopPolling();
  $('usbTxt').textContent='USB';$('usbDot').style.background='var(--yel)';
  clearTimeout(connTimer);
  connTimer=setTimeout(()=>{if(connecting)usbFail(String(lastErr||'no answer from the USB plugin'))},25000);
@@ -556,9 +584,9 @@ function tryDriver(list,i){
 }
 function registerReader(){
  try{
-  if(serial.readListener)serial.readListener(onData,e=>dlog('read cb error '+e));
-  else if(serial.registerReadCallback)serial.registerReadCallback(onData,e=>dlog('read cb error '+e));
-  else dlog('no read API in plugin');
+  if(serial.readListener)serial.readListener(b=>onData(b,'L'),e=>dlog('read cb error '+e));
+  else if(serial.registerReadCallback)serial.registerReadCallback(b=>onData(b,'L'),e=>dlog('read cb error '+e));
+  else dlog('no listener API in plugin');
  }catch(e){dlog('read register: '+e)}
 }
 function openPort(list,i){
@@ -574,9 +602,10 @@ function openPort(list,i){
    }
    dlog('STEP 5 register read');
    registerReader();
+   startPolling();
    dlog('STEP 6 read registered');
-   /* the Mega auto-resets when the port opens; give it ~2.2 s before the first request */
-   setTimeout(()=>send('STATUS'),2200);
+   /* the Mega auto-resets when the port opens; first request after 2 s */
+   setTimeout(()=>send('STATUS'),2000);
    if(!running&&!fault)idleText();
   },e=>{lastErr=e;dlog('open error: '+e);tryDriver(list,i+1)});
  }catch(e){lastErr=e;dlog('open exception: '+e);tryDriver(list,i+1)}
@@ -586,12 +615,12 @@ function usbDiag(){
  const age=lastRx?Math.round((Date.now()-lastRx)/1000)+' s ago':'never';
  const esc=t=>String(t).replace(/&/g,'&amp;').replace(/</g,'&lt;');
  open(`<h3>USB status</h3>
- <div style="font-size:15px;line-height:1.5">App v11 · Plugin: <b>${window.serial?'yes':'NO'}</b> · Port open: <b>${usb?'yes':'no'}</b> · Data: <b>${live?'yes':'no'}</b> (${age})<br>Packets received: <b>${rxCount}</b> · Raw: <b>${esc(rawSample||'-')}</b><br>Last error: <b>${esc(lastErr||'-')}</b></div>
+ <div style="font-size:15px;line-height:1.5">App v12 · Plugin: <b>${window.serial?'yes':'NO'}</b> · Port open: <b>${usb?'yes':'no'}</b> · Data: <b>${live?'yes':'no'}</b> (${age})<br>Packets: <b>${rxCount}</b> · Source: <b>${dataSrc==='L'?'readListener':dataSrc==='R'?'read() polling':'none'}</b> · read(): <b>${window.serial&&typeof serial.read==='function'?'yes':'no'}</b><br>Raw: <b>${esc(rawSample||'-')}</b><br>Last error: <b>${esc(lastErr||'-')}</b></div>
  <div style="font:11px monospace;background:#0b1522;border-radius:8px;padding:6px;margin-top:6px;white-space:pre-wrap;max-height:90px;overflow:auto">PREVIOUS RUN:\n${esc(prevLog.slice(-8).join('\n')||'-')}</div>
  <div style="font:11px monospace;background:#0b1522;border-radius:8px;padding:6px;margin-top:6px;white-space:pre-wrap;max-height:70px;overflow:auto">THIS RUN:\n${esc(dl.slice(-6).join('\n')||'-')}</div>
  <div class="acts"><button id="c">Close</button><button class="ok" id="rc2">Connect</button></div>
  <div class="acts"><button id="rc3">CH340</button><button id="rc4">CDC (16U2)</button><button id="rc5">CP210x</button></div>`,760);
- const go=d=>()=>{usb=false;connecting=false;clearTimeout(connTimer);close();usbConnect(d)};
+ const go=d=>()=>{usb=false;connecting=false;clearTimeout(connTimer);stopPolling();close();usbConnect(d)};
  $('c').onclick=close;$('rc2').onclick=go();$('rc3').onclick=go('Ch34xSerialDriver');$('rc4').onclick=go('CdcAcmSerialDriver');$('rc5').onclick=go('Cp21xxSerialDriver');
 }
 $('usbChip').onclick=usbDiag;
@@ -603,16 +632,16 @@ document.addEventListener('deviceready',()=>{
   $('msg').textContent='Last run closed at '+last+'. Auto-connect off. Tap USB.';
  }else setTimeout(()=>usbConnect(),1500);
 },false);
-/* every second: heartbeat while waiting for data, and one re-registration of the reader */
+/* every second: STATUS heartbeat while waiting for data, and one re-registration of the reader */
 setInterval(()=>{
  if(!usb||live)return;
  const age=Date.now()-usbSince;
- if(age>2200)send('STATUS');
+ if(age>2000)send('STATUS');
  if(!firstData&&!reReg&&age>4000){reReg=true;dlog('no data after 4 s - registering reader again');registerReader()}
 },1000);
 setInterval(()=>{
  if(usb&&!live&&Date.now()-usbSince>12000){
-  usb=false;dlog('no data from the Mega (packets '+rxCount+')');
+  usb=false;stopPolling();dlog('no data from the Mega (packets '+rxCount+')');
   try{serial.close(()=>{},()=>{})}catch(e){}
   $('usbDot').style.background='var(--red)';
  }

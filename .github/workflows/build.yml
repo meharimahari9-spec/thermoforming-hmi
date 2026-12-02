@@ -127,7 +127,7 @@ jobs:
 
           cat > app/config.xml <<'EOF'
           <?xml version="1.0" encoding="UTF-8"?>
-          <widget id="com.gear.thermoforming" version="9.0.0"
+          <widget id="com.gear.thermoforming" version="10.0.0"
                   xmlns="http://www.w3.org/ns/widgets"
                   xmlns:cdv="http://cordova.apache.org/ns/1.0">
             <name>Thermoforming HMI</name>
@@ -137,7 +137,7 @@ jobs:
             <allow-intent href="*" />
             <preference name="Orientation" value="landscape" />
             <preference name="Fullscreen" value="true" />
-            <preference name="android-minSdkVersion" value="24" />
+            <preference name="android-minSdkVersion" value="26" />
           </widget>
           EOF
 
@@ -160,21 +160,31 @@ jobs:
           cordova plugin add "$USB_PLUGIN"
           cordova plugin ls
 
-      - name: Show plugin USB code
+      # Patch the plugin's Java for Android 12/13/14 rules.
+      #  - newer constants are replaced with their numeric values (SDK 30 does not know them)
+      #  - PendingIntent.getBroadcast with flags 0 / FLAG_UPDATE_CURRENT gets FLAG_MUTABLE (33554432)
+      #  - registerReceiver(receiver, filter) gets RECEIVER_EXPORTED (2)
+      - name: Patch USB plugin for Android 12/13/14
         working-directory: app
         run: |
-          grep -rn "PendingIntent\|registerReceiver\|new Intent" plugins --include=*.java || true
-
-      # SDK 30 does not know the newer constants (added in API 31/33).
-      # Replace them with their numeric values so the plugin compiles.
-      - name: Patch newer Android constants for SDK 30
-        working-directory: app
-        run: |
-          FILES=$(grep -rlE "FLAG_MUTABLE|RECEIVER_NOT_EXPORTED|RECEIVER_EXPORTED" platforms/android/app/src/main/java || true)
+          FILES=$(grep -rlE "PendingIntent|registerReceiver" plugins platforms/android/app/src/main/java --include=*.java 2>/dev/null | sort -u || true)
+          echo "Java files to patch:"
+          echo "$FILES"
           for f in $FILES; do
-            echo "Patching $f"
-            sed -i 's/PendingIntent\.FLAG_MUTABLE/33554432/g; s/Context\.RECEIVER_NOT_EXPORTED/4/g; s/Context\.RECEIVER_EXPORTED/2/g' "$f"
-            grep -n "33554432" "$f" || true
+            echo "=== BEFORE: $f"
+            grep -nE "PendingIntent|registerReceiver|FLAG_|RECEIVER_" "$f" || true
+            perl -0pi -e '
+              s/PendingIntent\.FLAG_MUTABLE/33554432/g;
+              s/PendingIntent\.FLAG_IMMUTABLE/67108864/g;
+              s/Context\.RECEIVER_NOT_EXPORTED/4/g;
+              s/Context\.RECEIVER_EXPORTED/2/g;
+              s/(PendingIntent\.getBroadcast\([^;]*,\s*)0(\s*\)\s*;)/${1}33554432${2}/g;
+              s/(PendingIntent\.getBroadcast\([^;]*PendingIntent\.FLAG_UPDATE_CURRENT)(\s*\)\s*;)/$1 | 33554432$2/g;
+              s/(registerReceiver\(\s*\w+\s*,\s*\w+\s*)\)/$1, 2)/g;
+              s/(registerReceiver\(\s*\w+\s*,\s*new IntentFilter\([^()]*\)\s*)\)/$1, 2)/g;
+            ' "$f"
+            echo "=== AFTER: $f"
+            grep -nE "PendingIntent|registerReceiver|33554432|67108864" "$f" || true
           done
 
       - name: Build debug APK

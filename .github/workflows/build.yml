@@ -25,7 +25,15 @@ jobs:
           cp "$F" "$RUNNER_TEMP/sketch/$N/$N.ino"
           arduino-cli core update-index
           arduino-cli core install arduino:avr
-          arduino-cli compile --fqbn arduino:avr:mega "$RUNNER_TEMP/sketch/$N"
+          mkdir -p firmware-out
+          arduino-cli compile --fqbn arduino:avr:mega --output-dir firmware-out "$RUNNER_TEMP/sketch/$N"
+          ls -la firmware-out
+
+      # Download this to flash the Mega from a phone (e.g. with an OTG hex-upload app).
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mega-firmware-hex
+          path: firmware-out/*.hex
 
   apk:
     name: Build Android APK

@@ -1,115 +1,169 @@
-name: Build Android HMI APK
+name: Build HMI APK and Mega firmware
 
 on:
   push:
-    branches: [ main, master ]
+    branches: [main]
+  pull_request:
   workflow_dispatch:
 
 jobs:
-  build:
+  firmware:
+    name: Compile Arduino Mega sketch
     runs-on: ubuntu-latest
-
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '18'
-
-      - name: Setup Java JDK 17
-        uses: actions/setup-java@v4
-        with:
-          distribution: 'temurin'
-          java-version: '17'
-
-      - name: Install Android SDK 33 components
+      - name: Find Arduino sketch
+        id: find
         run: |
-          SDK_BIN="$ANDROID_HOME/cmdline-tools/latest/bin"
-          if [ ! -d "$SDK_BIN" ]; then
-            SDK_BIN=$(find "$ANDROID_HOME/cmdline-tools" -name "sdkmanager" -exec dirname {} \; | head -n 1)
+          INO=$(find . -name '*.ino' | head -n 1)
+          if [ -z "$INO" ]; then
+            echo "found=false" >> "$GITHUB_OUTPUT"
+            echo "No .ino file in repo - skipping firmware build"
+          else
+            NAME=$(basename "$INO" .ino)
+            mkdir -p "build/sketch/$NAME"
+            cp "$INO" "build/sketch/$NAME/$NAME.ino"
+            echo "found=true" >> "$GITHUB_OUTPUT"
+            echo "dir=build/sketch/$NAME" >> "$GITHUB_OUTPUT"
+            echo "Using sketch: $INO"
           fi
-          echo "$SDK_BIN" >> $GITHUB_PATH
-          yes | "$SDK_BIN/sdkmanager" --licenses > /dev/null 2>&1 || true
-          "$SDK_BIN/sdkmanager" "platforms;android-33" "build-tools;33.0.2"
 
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
+      - name: Install arduino-cli
+        if: steps.find.outputs.found == 'true'
+        uses: arduino/setup-arduino-cli@v2
+
+      - name: Install AVR core
+        if: steps.find.outputs.found == 'true'
+        run: |
+          arduino-cli core update-index
+          arduino-cli core install arduino:avr
+
+      - name: Compile for Mega 2560
+        if: steps.find.outputs.found == 'true'
+        run: |
+          arduino-cli compile \
+            --fqbn arduino:avr:mega:cpu=atmega2560 \
+            --output-dir build/firmware \
+            "${{ steps.find.outputs.dir }}"
+
+      - name: Upload firmware
+        if: steps.find.outputs.found == 'true'
+        uses: actions/upload-artifact@v4
         with:
-          gradle-version: '7.6'
+          name: mega-firmware
+          path: build/firmware/*.hex
 
-      - name: Install Cordova
-        run: npm install -g cordova
+  apk:
+    name: Build Android HMI APK (target SDK 30)
+    runs-on: ubuntu-latest
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+      USB_PLUGIN: https://github.com/king2088/cordova-plugin-usbserialport.git
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      # sdkmanager runs with the runner's default Java.
+      - name: Install Android SDK 30 components
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-30" "build-tools;30.0.3" || true
+
+      # cordova-android 10 builds with Gradle 7.x, which needs Java 11.
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 11
+
+      # Replace the runner's Gradle 9 (needs Java 17) with Gradle 7.6.4 on PATH.
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 7.6.4
+
+      - name: Check tool versions
+        run: |
+          java -version
+          gradle --version
 
       - name: Prepare Cordova project
         run: |
-          echo "=== Looking for index.html ==="
-          INDEX_FILE=$(find . -maxdepth 3 -name "index.html" -not -path "./cordova/*" -not -path "./app/*" | head -n 1)
-          echo "$INDEX_FILE"
+          echo "=== PNG files in repo ==="
+          find . -iname '*.png' -not -path './node_modules/*' -not -path './app/*' -not -path './platforms/*' || true
 
-          if [ -z "$INDEX_FILE" ]; then
-            echo "Error: No index.html found in the repo."
+          HTML=""; BEST=-1
+          for f in $(find . -name 'index.html' -not -path './node_modules/*' -not -path './platforms/*' -not -path './app/*'); do
+            v=$(grep -o 'machine control[^v]*v[0-9]*' "$f" | grep -o '[0-9]*$' | head -n 1); v=${v:-0}
+            echo "Found $f (version v$v)"
+            if [ "$v" -gt "$BEST" ]; then BEST=$v; HTML=$f; fi
+          done
+          if [ -z "$HTML" ]; then
+            echo "::error::No index.html found in the repo. Upload the HMI code as index.html (or www/index.html)."
             exit 1
           fi
+          echo "Using HMI file: $HTML (v$BEST)"
+          mkdir -p app/www
+          cp "$HTML" app/www/index.html
 
-          VER=$(grep -oE 'v[0-9]+(\.[0-9]+)?' "$INDEX_FILE" | head -n 1 | tr -d 'v')
-          echo "Found $INDEX_FILE (version v${VER:-?})"
+          LOGO=$(find . -iname 'logo*.png' -not -path './app/*' -not -path './node_modules/*' -not -path './platforms/*' | head -n 1)
+          if [ -n "$LOGO" ]; then
+            cp "$LOGO" app/www/logo.png
+            echo "Using logo: $LOGO"
+          else
+            echo "WARNING: no logo*.png found - HMI will run without a header logo"
+          fi
 
-          mkdir -p app
-          cd app
-          cordova create . com.gear.thermoforming "Thermoforming HMI"
-          rm -rf www/*
-          
-          # Copy ONLY the index.html (not the whole repo)
-          cp "../$INDEX_FILE" www/index.html
+          ICON=$(find . -iname 'icon*.png' -not -path './app/*' -not -path './node_modules/*' -not -path './platforms/*' | head -n 1)
+          if [ -n "$ICON" ]; then
+            cp "$ICON" app/icon.png
+            echo "Using app icon: $ICON"
+          else
+            echo "WARNING: no icon*.png found - default Cordova icon will be used"
+          fi
 
-          # Write a proper config.xml that prevents crashes
-          cat > config.xml <<'XMLEOF'
-          <?xml version='1.0' encoding='utf-8'?>
-          <widget id="com.gear.thermoforming" version="9.1.0"
+          cat > app/config.xml <<'EOF'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <widget id="com.gear.thermoforming" version="8.0.0"
                   xmlns="http://www.w3.org/ns/widgets"
                   xmlns:cdv="http://cordova.apache.org/ns/1.0">
             <name>Thermoforming HMI</name>
-            <description>Thermoforming machine control</description>
-            <author email="dev@gear.com" href="https://gear.com">GEAR Engineering</author>
+            <description>Thermoforming machine control HMI</description>
             <content src="index.html" />
             <access origin="*" />
-            <allow-intent href="http://*/*" />
-            <allow-intent href="https://*/*" />
-            <allow-navigation href="*" />
+            <allow-intent href="*" />
             <preference name="Orientation" value="landscape" />
             <preference name="Fullscreen" value="true" />
             <preference name="android-minSdkVersion" value="24" />
-            <preference name="android-targetSdkVersion" value="33" />
-            <preference name="android-compileSdkVersion" value="33" />
-            <preference name="AndroidXEnabled" value="true" />
-            <preference name="StatusBarOverlaysWebView" value="false" />
-            <platform name="android">
-              <allow-intent href="market:*" />
-              <edit-config file="app/src/main/AndroidManifest.xml" mode="merge" target="/manifest/application">
-                <application android:usesCleartextTraffic="true" />
-              </edit-config>
-            </platform>
           </widget>
-          XMLEOF
+          EOF
 
-          echo "=== config.xml ==="
-          cat config.xml
+          if [ -f app/icon.png ]; then
+            sed -i 's#</widget>#  <platform name="android"><icon src="icon.png" /></platform>\n</widget>#' app/config.xml
+          fi
+          cat app/config.xml
 
-      - name: Add Android platform
+      - name: Install Cordova
+        run: npm install -g cordova@12
+
+      - name: Add Android platform 10 (target SDK 30)
         working-directory: app
-        run: cordova platform add android@12
+        run: cordova platform add android@10.1.2
 
-      # ✅ FIX: Use a modern, SDK-33 compatible USB plugin
       - name: Add USB serial plugin
         working-directory: app
         run: |
-          echo "Installing modern USB plugin..."
-          cordova plugin add cordova-plugin-usb-serial || \
-          cordova plugin add https://github.com/PR-DC/cordova-plugin-serialusb.git || \
-          (echo "WARNING: USB plugin install failed, app will run without USB" && cordova plugin add cordova-plugin-device)
+          echo "Installing plugin: $USB_PLUGIN"
+          cordova plugin add "$USB_PLUGIN"
           cordova plugin ls
+
+      - name: Show plugin USB code
+        working-directory: app
+        run: |
+          grep -rn "PendingIntent\|registerReceiver\|new Intent" plugins --include=*.java || true
 
       - name: Build debug APK
         working-directory: app
@@ -118,6 +172,5 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: thermoforming-hmi-debug
+          name: thermoforming-hmi-apk
           path: app/platforms/android/app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error

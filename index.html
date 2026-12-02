@@ -25,7 +25,7 @@ button:disabled{opacity:.35;pointer-events:none}
 .chip{background:var(--p2);border:1px solid var(--ln);border-radius:20px;padding:5px 7px;font-size:12.5px;color:var(--dim);white-space:nowrap}
 .chip b{color:var(--go)}
 button.chip{color:var(--tx)} button.chip b{color:var(--yel)}
-#usbDot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--red);margin-right:4px}
+#usbDot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--red);margin-right:4px}
 #state{background:var(--blue);border-radius:20px;padding:6px 14px;font-weight:700;font-size:17px;color:#fff}
 #state.run{background:var(--go);color:#06281d}#state.fault{background:var(--red)}
 /* middle */
@@ -93,16 +93,13 @@ button.chip{color:var(--tx)} button.chip b{color:var(--yel)}
 #msg{position:absolute;left:12px;right:12px;bottom:8px;height:30px;min-height:30px;max-height:30px;margin:0;padding:5px 9px;line-height:20px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;z-index:2}
 #btns{min-width:0;grid-template-columns:1.6fr 1fr 1fr 1fr 1.15fr}
 #btns button{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-/* big, highlighted MODE button */
-#modeChip{font-size:17px;padding:8px 14px;border:2px solid var(--yel);color:#fff}
-#modeChip b{font-size:17px}
 </style>
 </head>
 <body>
 <div id="app">
  <div id="top" class="card">
   <img id="logo" src="logo.png" alt="" onerror="this.style.display='none'">
-  <div><h1>GEAR ELECTROMECHANICAL ENGINEERING<small>Thermoforming machine control  ·  v12</small></h1></div>
+  <div><h1>GEAR ELECTROMECHANICAL ENGINEERING<small>Thermoforming machine control  ·  v5</small></h1></div>
   <div class="sp"></div>
   <button class="chip" id="modeChip" type="button">MODE <b id="modeTxt">SELECT</b></button>
   <span class="chip" id="usbChip" style="cursor:pointer"><i id="usbDot"></i><span id="usbTxt">USB</span></span>
@@ -173,22 +170,23 @@ button.chip{color:var(--tx)} button.chip b{color:var(--yel)}
 <script>
 const $=id=>document.getElementById(id);
 /* ---------- saved data ---------- */
-let S={cycles:0,total:0,pcs:6,temp:180,vac:10,fan:30,target:0,runCycles:0,timeSource:'HMI',mode:''};
+let S={cycles:0,total:0,pcs:6,temp:180,vac:10,fan:30,target:0,runCycles:0,timeSource:'HMI'};
 try{Object.assign(S,JSON.parse(localStorage.getItem('hmi')||'{}'))}catch(e){}
 function save(){try{localStorage.setItem('hmi',JSON.stringify(S))}catch(e){}
  $('cyc').textContent=S.cycles;if(window.lastPart)lastPart();$('tot').textContent=S.target?S.total+' / '+S.target:S.total;$('pcsChipV').textContent=S.pcs;
  $('tempSp').textContent=S.temp;$('vacT').textContent=S.vac;$('fanT').textContent=S.fan}
 
 /* ---------- operating mode ---------- */
-let selectedMode=S.mode||'';let modeSynced=false;
+let selectedMode='';
+let pendingMode='';
 let controllerMayRun=false;
-function modeName(){return selectedMode==='DRYRUN'?'DRY RUN':selectedMode==='PRODUCTION'?'PRODUCTION':'SELECT'}
+function modeName(){return pendingMode?'WAIT...':selectedMode==='DRYRUN'?'DRY RUN':selectedMode==='PRODUCTION'?'PRODUCTION':'SELECT'}
 function updateModeChip(){
  $('modeTxt').textContent=modeName();
- $('modeChip').disabled=running||controllerMayRun;
+ $('modeChip').disabled=running||controllerMayRun||fault||!!pendingMode;
 }
 function modeDialog(){
- if(running||controllerMayRun)return;
+ if(running||controllerMayRun||fault||pendingMode)return;
  open(`<h3>Select operating mode</h3>
  <p>Choose the mode before starting. Mode cannot be changed while the controller is running.</p>
  <div class="acts"><button id="mdry" class="ok">DRY RUN</button><button id="mprod" class="pri">PRODUCTION</button></div>
@@ -198,19 +196,21 @@ function modeDialog(){
  $('mcancel').onclick=close;
 }
 function selectMode(mode){
- if(running||controllerMayRun)return;
- selectedMode=mode;S.mode=mode;save();
- if(live&&usb)send('MODE,'+mode);
- updateModeChip();close();
- $('msg').style.display='block';$('msg').style.background='#164c3d';
- $('msg').textContent='Mode selected: '+modeName()+'.';
+ if(running||controllerMayRun||fault)return;
+ if(!live||!usb){
+  $('msg').style.display='block';$('msg').style.background='#6a1f2b';
+  $('msg').textContent='Connect to the Arduino before selecting a mode.';close();return;
+ }
+ pendingMode=mode;updateModeChip();send('MODE,'+mode);close();
+ $('msg').style.display='block';$('msg').style.background='#6a4b16';
+ $('msg').textContent='Waiting for Arduino to confirm '+mode+' mode...';
 }
 
 /* ---------- production counter: call once when a cycle finishes ---------- */
 function onCycleComplete(){S.cycles++;S.total+=S.pcs;save()}
 
 /* ---------- sequence ---------- */
-const OUTS=['CLAMP_SOL','HEATER_MOVE_IN','HEATER_MOVE_OUT','MOLD_DOWN_SOL','MOLD_UP_SOL','VACUUM_PUMP','VACUUM_SOL','PLUG_SOL','RELEASE_SOL','MOTOR_RELAY'];
+const OUTS=['CLAMP_SOL','HEATER_MOVE_IN','HEATER_MOVE_OUT','MOLD_DOWN_SOL','MOLD_UP_SOL','VACUUM_PUMP','VACUUM_SOL','RELEASE_SOL','PLUG_SOL','MOTOR_RELAY'];
 const STEPS=[
  {n:'Clamp sheet',   ms:()=>1200, clamp:1,           o:['CLAMP_SOL']},
  {n:'Heater in',     ms:()=>1500, clamp:1,heater:1,hot:1,o:['CLAMP_SOL','HEATER_MOVE_IN']},
@@ -229,6 +229,7 @@ $('steps').innerHTML=STEPS.map((s,i)=>`<li id="s${i}">${s.n}</li>`).join('');
 $('outs').innerHTML=OUTS.map(o=>`<span id="o_${o}">${o}</span>`).join('');
 let runDone=0,running=false,fault=false,usb=false,idx=0,timer=null,temp=25,tick=null;
 let live=false,autoRun=false,wantStart=false,doneShown=false,holdUntil=0,lastRx=0,rx='',mach={st:15,out:0,tr:0,fault:0};
+let paused=false,pausedAtState=0;
 
 function paint(s){
  s=s||{};
@@ -276,6 +277,7 @@ function run(){
 function targetDone(){stop();$('step').textContent='Target reached';$('step').style.color='var(--go)';$('msg').style.display='block';$('msg').style.background='#12604a';$('msg').textContent='Target of '+S.target+' pieces reached. Reset the count or raise the target.';doneShown=true}
 function cyclesDone(){stop();$('step').textContent='Done';$('step').style.color='var(--go)';$('msg').style.display='block';$('msg').style.background='#12604a';$('msg').textContent=runDone+' cycle(s) finished.';doneShown=true}
 function start(){
+ if(paused){send('START');$('msg').style.display='block';$('msg').style.background='#6a4b16';$('msg').textContent='Checking limit switches before resume...';$('bStart').disabled=true;return}
  if(fault||running||controllerMayRun)return;
  if(!selectedMode){modeDialog();return}
  if(!usb||!live){
@@ -283,7 +285,7 @@ function start(){
   $('msg').textContent='Connect to the Arduino Mega and wait for live controller data before START.';
   return
  }
- if(selectedMode==='PRODUCTION'&&S.target&&S.total>=S.target){targetDone();return}
+ if(S.target&&S.total>=S.target){targetDone();return}
  runDone=0;doneShown=false;$('msg').style.display='none';
  // Controller, not the HMI, runs both DRY RUN and PRODUCTION sequences.
  // Send mode/config first; START is sent after the next controller idle status.
@@ -294,7 +296,7 @@ function start(){
 function stop(){
  autoRun=false;wantStart=false;doneShown=false;running=false;controllerMayRun=false;
  clearTimeout(timer);clearInterval(tick);paint({});STEPS.forEach((_,i)=>$('s'+i).className='');
- $('bar').firstChild.style.width='0';$('bStart').disabled=!live;$('bSet').disabled=false;
+ $('bar').firstChild.style.width='0';$('bStart').disabled=false;$('bSet').disabled=false;
  fault=false;$('msg').style.display='none';
  setState('READY');idleText();cycShow();updateModeChip()
 }
@@ -304,7 +306,7 @@ function estop(){
  $('msg').style.display='block';$('msg').style.background='#6a1f2b';$('msg').textContent='FAULT: emergency stop. Press STOP to reset.';
  $('bStart').disabled=true;$('bSet').disabled=true;updateModeChip()
 }
-$('bStart').onclick=start;$('bStop').onclick=()=>{send('STOP');holdUntil=Date.now()+600;stop();$('bStart').disabled=!live};$('bEstop').onclick=estop;
+$('bStart').onclick=start;$('bStop').onclick=()=>{send('STOP');$('msg').style.display='block';$('msg').style.background='#6a4b16';$('msg').textContent='STOP requested: waiting for controller pause / fault reset status...'};$('bEstop').onclick=estop;
 $('modeChip').onclick=modeDialog;
 
 /* ---------- modals ---------- */
@@ -339,106 +341,48 @@ $('bSet').onclick=()=>{if(running||controllerMayRun)return;open(`<h3>Settings</h
  $('s').onclick=()=>{S.temp=dpVal('temp');S.vac=dpVal('vac');S.fan=dpVal('fan');S.runCycles=dpVal('rc');S.target=dpVal('tg');save();cycShow();if(live)sendCfg();close()}};
 $('bOff').onclick=()=>{open(`<h3>Shut down the HMI?</h3><p>HMI shutdown does not replace the machine's physical E-STOP. Stop the machine safely before closing.</p>
  <div class="acts"><button id="c">Cancel</button><button class="pri" id="y">Shut down</button></div>`);
- $('c').onclick=close;$('y').onclick=()=>{send('SHUTDOWN_CONFIRM');if(navigator.app&&navigator.app.exitApp)navigator.app.exitApp();close()}};
+ $('c').onclick=close;$('y').onclick=()=>{if(navigator.app&&navigator.app.exitApp)navigator.app.exitApp();close()}};
 
-/* ---------- USB <-> Arduino Mega ----------
-   HMI -> Mega : MODE,DRYRUN | MODE,PRODUCTION | START | STOP | ESTOP | CFG,<forming s>,<cooling s>,<target pieces>,<pieces/cycle> | COUNTRESET | STATUS
-   Mega -> HMI : P,<cycles>,<target>,<pieces/cycle>,<total pieces>,<forming s>,<cooling s>
-                 S,<state>,<outputMask>,<heaterReady>,<faultCode>   (sent by the Mega every 200 ms on its own)
+/* ---------- USB (cordovarduino) <-> Arduino Mega ----------
+   HMI -> Mega : MODE,DRYRUN | MODE,PRODUCTION | START | STOP | ESTOP | CFG,<forming s>,<cooling s>,<target pieces>,<pieces/cycle> | COUNTRESET
+   Mega -> HMI : P,<cycles>,<target>,<pieces/cycle>,<total pieces>,<forming s>,<cooling s>,<mode>
+                 S,<state>,<outputMask>,<heaterReady>,<faultCode> (every 200 ms)
                  E,CYCLE | E,TARGET
-   The Mega runs both DRY RUN and PRODUCTION sequences. This HMI does not drive outputs.
-   Serial speed 9600 baud = Serial.begin(9600) in the Arduino sketch. */
+   IMPORTANT: The Arduino runs the sequence. DRY RUN energizes real outputs and simulates travel limits by timer. */
 const ST2STEP={1:0,2:1,3:2,4:3,5:4,6:4,18:5,7:6,8:6,19:7,9:8,10:8,11:9,12:10,13:11,14:11};
 const BITS=['CLAMP_SOL','HEATER_MOVE_IN','HEATER_MOVE_OUT','MOLD_DOWN_SOL','MOLD_UP_SOL','VACUUM_PUMP','VACUUM_SOL','RELEASE_SOL',null,'PLUG_SOL','MOTOR_RELAY'];
-
-/* ---- find the USB serial plugin object, whatever its global name is ---- */
-let _plugNote=false;
-function pluginIds(){try{return Object.keys(cordova.require('cordova/plugin_list').metadata||{}).join(', ')}catch(e){return 'unknown'}}
-function ensureSerial(){
- if(window.serial)return;
- if(window.usbSerialPort){window.serial=window.usbSerialPort;return}
- try{
-  for(const k of Object.getOwnPropertyNames(window)){
-   let o;try{o=window[k]}catch(e){continue}
-   if(o&&typeof o==='object'&&typeof o.requestPermission==='function'&&typeof o.open==='function'&&typeof o.write==='function'){
-    window.serial=o;dlog('USB plugin found as window.'+k);return}
-  }
- }catch(e){}
- if(!_plugNote&&window.cordova){_plugNote=true;dlog('No serial object. Plugins: '+pluginIds())}
-}
-
-function send(cmd){try{ensureSerial();if(usb&&window.serial)serial.write(cmd+'\n')}catch(e){}}
+function send(cmd){try{if(usb&&window.serial)serial.write(cmd+'\n')}catch(e){}}
 function sendCfg(){send(S.timeSource==='POT'?'POTMODE':'HMIMODE');send('CFG,'+S.vac+','+S.fan+','+S.target+','+S.pcs)}
-
-/* ---- decode whatever the plugin delivers: string, hex string, ArrayBuffer, typed array, number array, {data:..} ---- */
-let rxCount=0,rawSample='',hexMode=false,dataSrc='';
-function bytesToText(u8){
- try{return new TextDecoder().decode(u8)}catch(e){let o='';for(let i=0;i<u8.length;i++)o+=String.fromCharCode(u8[i]);return o}
-}
-function toText(x){
- if(x==null)return '';
- if(typeof x==='string'){
-  if(!hexMode&&/^(?:[0-9A-Fa-f]{2}\s?){2,}$/.test(x.trim())&&/2C|0A|0D/i.test(x)){hexMode=true;dlog('data looks like HEX text')}
-  if(hexMode){let o='';const h=x.replace(/[^0-9A-Fa-f]/g,'');for(let i=0;i+1<h.length;i+=2)o+=String.fromCharCode(parseInt(h.substr(i,2),16));return o}
-  return x;
- }
- if(typeof ArrayBuffer!=='undefined'&&x instanceof ArrayBuffer)return bytesToText(new Uint8Array(x));
- if(typeof ArrayBuffer!=='undefined'&&ArrayBuffer.isView&&ArrayBuffer.isView(x))return bytesToText(new Uint8Array(x.buffer,x.byteOffset,x.byteLength));
- if(Array.isArray(x))return bytesToText(Uint8Array.from(x));
- if(typeof x==='object'){
-  if(x.data!==undefined)return toText(x.data);
-  if(x.value!==undefined)return toText(x.value);
-  if(x.bytes!==undefined)return toText(x.bytes);
-  if(typeof x.length==='number'){try{return bytesToText(Uint8Array.from(x))}catch(e){}}
- }
- return String(x);
-}
-function sampleOf(x){
- try{
-  if(typeof x==='string')return 'string '+JSON.stringify(x.slice(0,40));
-  if(x instanceof ArrayBuffer)return 'ArrayBuffer bytes '+Array.from(new Uint8Array(x)).slice(0,12).join(' ');
-  if(ArrayBuffer.isView(x))return 'TypedArray bytes '+Array.from(new Uint8Array(x.buffer,x.byteOffset,x.byteLength)).slice(0,12).join(' ');
-  return (Array.isArray(x)?'Array ':'object ')+JSON.stringify(x).slice(0,40);
- }catch(e){return typeof x}
-}
-function isEmpty(x){
- if(x==null||x==='')return true;
- if(typeof x==='object'){
-  if(x.byteLength===0)return true;
-  if(typeof x.length==='number'&&x.length===0)return true;
- }
- return false;
-}
-/* src: 'L' = readListener, 'R' = read() polling. The first source that delivers data wins; the other is ignored. */
-function onData(buf,src){
- if(isEmpty(buf))return;
- src=src||'L';
- if(dataSrc&&dataSrc!==src)return;
- if(!dataSrc){dataSrc=src;dlog('data source: '+(src==='L'?'readListener':'read() polling'))}
- rxCount++;
- if(rxCount<=3){rawSample=sampleOf(buf);dlog('RAW#'+rxCount+' '+rawSample)}
- if(!firstData){firstData=true;dlog('STEP 7 data received')}
- rx+=toText(buf);
- let i;
+function onData(buf){
+ let t='';try{t=new TextDecoder().decode(new Uint8Array(buf))}catch(e){t=String.fromCharCode.apply(null,new Uint8Array(buf))}
+ rx+=t;let i;
  while((i=rx.indexOf('\n'))>=0){const l=rx.slice(0,i).trim();rx=rx.slice(i+1);if(l)gotLine(l)}
- if(rx.length>400)rx='';
+ if(rx.length>200)rx='';
 }
 function gotLine(l){
- /* drop any stray bytes in front of the real message */
- const m=l.match(/[PSE],.*$/);
- if(!m)return;
- l=m[0];
  const p=l.split(',');
  if(p[0]==='P'&&p.length>=7){
   lastRx=Date.now();
   const cy=Math.max(0,+p[1]||0),tg=Math.max(0,+p[2]||0),pc=Math.max(1,+p[3]||S.pcs);
   const total=Math.max(0,+p[4]||0),vac=Math.max(1,+p[5]||S.vac),fan=Math.max(1,+p[6]||S.fan);
+  if(p[7]==='DRYRUN'||p[7]==='PRODUCTION'){selectedMode=p[7];pendingMode='';updateModeChip()}
+  else if(p[7]==='UNSET'){selectedMode='';pendingMode='';updateModeChip()}
   if(S.cycles!==cy||S.target!==tg||S.pcs!==pc||S.total!==total||S.vac!==vac||S.fan!==fan){
    S.cycles=cy;S.target=tg;S.pcs=pc;S.total=total;S.vac=vac;S.fan=fan;save();cycShow();
   }
  }
  else if(p[0]==='S'&&p.length>=5){lastRx=Date.now();mach={st:+p[1],out:+p[2],tr:+p[3],fault:+p[4]};applyLive()}
- else if(p[0]==='E'&&p[1]==='BOOT'){lastRx=Date.now();modeSynced=false}
+ else if(p[0]==='E'&&p[1]==='BOOT'){lastRx=Date.now()}
+ else if(p[0]==='E'&&p[1]==='PAUSED'){paused=true;pausedAtState=+(p[2]||0);lastRx=Date.now()}
+ else if(p[0]==='E'&&p[1]==='RESUMED'){paused=false;pausedAtState=0;lastRx=Date.now()}
+ else if(p[0]==='E'&&p[1]==='MODE'&&(p[2]==='DRYRUN'||p[2]==='PRODUCTION')){
+  selectedMode=p[2];pendingMode='';updateModeChip();lastRx=Date.now();
+  $('msg').style.display='block';$('msg').style.background='#164c3d';$('msg').textContent='Arduino confirmed '+modeName()+' mode.';
+ }
+ else if(p[0]==='E'&&p[1]==='ERR'&&p[2]==='MODE_LOCKED'){
+  pendingMode='';updateModeChip();lastRx=Date.now();
+  $('msg').style.display='block';$('msg').style.background='#6a1f2b';$('msg').textContent='Mode change rejected: machine is not idle. Press STOP and wait for READY.';
+ }
  else if(p[0]==='E'&&p[1]==='FAULT'&&p.length>=3){mach.fault=+p[2];lastRx=Date.now()}
  else if(p[0]==='E'&&p[1]==='TARGET'){
   autoRun=false;wantStart=false;running=false;controllerMayRun=false;targetDone();lastRx=Date.now();
@@ -454,37 +398,36 @@ function gotLine(l){
 }
 function applyLive(){
  if(Date.now()<holdUntil)return;
- const wasLive=live;
  live=true;
- if(!wasLive)autoTries=0;
- if(!modeSynced&&selectedMode&&!running){send('MODE,'+selectedMode);modeSynced=true}
  $('tempSim').style.display='none';$('tempLive').style.display='';
- $('tempLiveV').textContent=mach.tr?'READY':'WARMING';$('tempLiveV').style.color=mach.tr?'var(--go)':'#ff7a59';
- /* 1) top USB dot -> green */
- $('usbDot').style.background='#38e2a0';$('usbTxt').textContent='USB';
+ if(selectedMode==='DRYRUN'){$('tempLiveV').textContent='SIM TIMER';$('tempLiveV').style.color='var(--yel)'}else{$('tempLiveV').textContent=mach.tr?'READY':'WARMING';$('tempLiveV').style.color=mach.tr?'var(--go)':'#ff7a59'}
+ $('usbDot').style.background='var(--go)';
  const st=mach.st,o=[];BITS.forEach((n,i)=>{if(n&&((mach.out>>i)&1))o.push(n)});
  const idle=(st===0||st===15),flt=(st===16||st===17);
  const clearSteps=()=>{STEPS.forEach((_,i)=>$('s'+i).className='');$('bar').firstChild.style.width='0'};
+ if(st===20){
+  paused=true;pausedAtState=pausedAtState||0;running=false;autoRun=false;wantStart=false;controllerMayRun=true;
+  paint({o});clearSteps();
+  $('step').textContent='Paused at controller step '+pausedAtState;$('step').style.color='var(--yel)';
+  setState('PAUSED');$('msg').style.display='block';$('msg').style.background='#6a4b16';
+  $('msg').textContent='Machine paused. Press START to resume only if the limit switches confirm a safe position.';
+  $('bStart').disabled=false;$('bSet').disabled=true;updateModeChip();return;
+ }
+ paused=false;pausedAtState=0;
  if(flt){
   running=false;autoRun=false;wantStart=false;controllerMayRun=false;fault=true;doneShown=false;
   paint({o});clearSteps();
   $('step').textContent=st===17?'Power recovery':'Fault';$('step').style.color='var(--red)';setState('FAULT','fault');
   $('msg').style.display='block';$('msg').style.background='#6a1f2b';
-  const faultNames={1:'E-STOP active',2:'Clamp did not close',3:'Heater did not move IN',4:'Heating timeout',5:'Heater did not move OUT',6:'Mold did not move UP',7:'Mold UP limit lost',8:'Mold did not move DOWN',9:'Roller did not finish',10:'Power interruption recovery',11:'HMI E-STOP',12:'Plug did not move DOWN',13:'Plug did not move UP',14:'Plug is not UP'};
+  const faultNames={1:'E-STOP active',2:'Clamp did not close',3:'Heater did not move IN',4:'Heating timeout',5:'Heater did not move OUT',6:'Mold did not move UP',7:'Mold UP limit lost',8:'Mold did not move DOWN',9:'Roller did not finish',10:'Power interruption recovery',11:'HMI E-STOP',12:'Plug did not move DOWN',13:'Plug did not move UP',14:'Plug is not UP',15:'Unsafe position after STOP: manual recovery required'};
   $('msg').textContent=st===17?'POWER RECOVERY: machine was stopped mid-cycle. Press STOP to reset.':(faultNames[mach.fault]||('Controller fault '+mach.fault))+'. Press STOP to reset.';
   $('bStart').disabled=true;$('bSet').disabled=true;updateModeChip();return}
  if(fault){fault=false;if(!doneShown)$('msg').style.display='none'}
- /* 2) first live data: right-side banner -> green */
- if(!wasLive&&!running&&!controllerMayRun&&!doneShown){
-  $('msg').style.display='block';$('msg').style.background='#164c3d';
-  $('msg').textContent='Arduino Mega connected \u2014 Live controller data active. Ready to START.';
- }
  if(idle){
   if(wantStart&&st===15){wantStart=false;send('START')}
   if(!autoRun){
    running=false;controllerMayRun=false;paint({o});clearSteps();
    if(!doneShown){$('step').textContent=st===0?'Waiting for home':'Idle';$('step').style.color='var(--blue)'}
-   /* 3) START CYCLE -> enabled */
    setState('READY');$('bStart').disabled=false;$('bSet').disabled=false;
    updateModeChip();
   }else{$('step').textContent=st===0?'Waiting for home':'Next cycle';$('step').style.color='var(--blue)'}
@@ -499,11 +442,10 @@ function applyLive(){
 }
 setInterval(()=>{
  if(live&&Date.now()-lastRx>2500){
-  live=false;modeSynced=false;
+  live=false;
   // Do not assume the machine stopped when USB is lost. Keep controls locked;
   // controller continues its own sequence. Reconnect/status resolves actual state.
-  $('tempSim').style.display='';$('tempLive').style.display='none';
-  $('usbDot').style.background=usb?'var(--yel)':'var(--red)';
+  $('tempSim').style.display='';$('tempLive').style.display='none';$('usbDot').style.background='var(--red)';
   if(controllerMayRun||running){
    running=true;controllerMayRun=true;autoRun=true;
    setState('LINK LOST','fault');$('step').textContent='Controller running / status unknown';$('step').style.color='var(--yel)';
@@ -512,142 +454,67 @@ setInterval(()=>{
   }else{
    running=false;autoRun=false;wantStart=false;
    paint({});STEPS.forEach((_,i)=>$('s'+i).className='');$('bar').firstChild.style.width='0';
-   setState('READY');idleText();$('bStart').disabled=true;$('bSet').disabled=false;
-   $('msg').style.display='block';$('msg').style.background='#6a1f2b';$('msg').textContent='USB link lost. Connect to the Arduino Mega and wait for live controller data before START.';
+   setState('READY');idleText();$('bStart').disabled=false;$('bSet').disabled=false;
+   $('msg').style.display='block';$('msg').style.background='#6a1f2b';$('msg').textContent='USB link lost. Reconnect to the Arduino controller.';
   }
   updateModeChip();cycShow();
  }},500);
-
-/* ---- USB connection (v12) ----
-   - tries the default driver first, then CDC (official Mega, ATmega16U2), CH340 (clones), CP210x, FTDI
-   - opens 9600 baud (= Serial.begin(9600) in the sketch) with DTR+RTS
-   - readListener is registered inside the open() success callback
-   - a read() poll every 100 ms runs as a fallback until the listener delivers data
-   - first STATUS request 2 s after the port opens (the Mega auto-resets on open), then once a second until data arrives
-   - every step is saved to the phone, so a crash shows where it died on the next start */
-let prevLog=[];try{prevLog=JSON.parse(localStorage.getItem('usbLog')||'[]')}catch(e){}
-let dl=[];
-let connecting=false,lastErr='',usbSince=0,connTimer=null,firstData=false,autoTries=0,reReg=false,pollTimer=null;const T0=Date.now();
-const DRIVER_SEQ=['','CdcAcmSerialDriver','Ch34xSerialDriver','Cp21xxSerialDriver','FtdiSerialDriver'];
-function dlog(t){
- dl.push(new Date().toLocaleTimeString()+'  '+t);
- if(dl.length>16)dl.shift();
- try{localStorage.setItem('usbLog',JSON.stringify(dl))}catch(e){}
-}
-dlog('--- app start v12 ---');
-/* did the previous run die in the middle of a USB step? */
-const crashed=prevLog.length>0&&/STEP [1-6]\b/.test(prevLog[prevLog.length-1]);
-
-function stopPolling(){clearInterval(pollTimer);pollTimer=null}
-function startPolling(){
- stopPolling();
- if(typeof serial.read!=='function'){dlog('no read() in plugin');return}
- pollTimer=setInterval(()=>{
-  if(!usb||dataSrc==='L')return;
-  try{serial.read(b=>onData(b,'R'),()=>{})}catch(e){}
- },100);
-}
+/* ---- USB connection: tries several drivers, shows the real error, retries by itself ---- */
+const DRIVERS=[
+ {label:'CDC ACM (Mega 16U2)',opts:{driver:'CdcAcmSerialDriver'}},
+ {label:'default driver',opts:{}},
+ {label:'CH340 / CH341',opts:{driver:'Ch34xSerialDriver'}},
+ {label:'CP210x',opts:{driver:'Cp21xxSerialDriver'}},
+ {label:'FTDI',opts:{driver:'FtdiSerialDriver'}},
+ {label:'Prolific',opts:{driver:'ProlificSerialDriver'}}
+];
+let connecting=false,lastErr='',usbSince=0,connTimer=null,dl=[];const T0=Date.now();
+function dlog(t){dl.push(new Date().toLocaleTimeString()+'  '+t);if(dl.length>10)dl.shift()}
 function usbFail(t){
- connecting=false;clearTimeout(connTimer);stopPolling();
- $('usbTxt').textContent='USB';$('usbDot').style.background='var(--red)';dlog('FAIL: '+t);
+ connecting=false;clearTimeout(connTimer);$('usbTxt').textContent='USB retry';dlog('FAIL: '+t);
  if(!running){$('msg').style.display='block';$('msg').style.background='#6a1f2b';
-  $('msg').textContent='USB not connected: '+t+'. Tap the USB button.'}
+  $('msg').textContent='USB not connected: '+t+'. Plug the Mega in with an OTG cable, then tap the USB button.'}
 }
-/* Some plugins take (opts, ok, err), others only (ok, err) */
-function reqPerm(opts,ok,err){
- try{
-  if(serial.requestPermission.length>=3)serial.requestPermission(opts,ok,err);
-  else serial.requestPermission(ok,err);
- }catch(e){err(e)}
-}
-function usbConnect(drv){
- ensureSerial();
+function usbConnect(){
  if(usb||connecting)return;
- if(!window.serial){dlog('USB plugin not loaded yet');return}
- connecting=true;lastErr='';firstData=false;rx='';rxCount=0;rawSample='';reReg=false;dataSrc='';stopPolling();
- $('usbTxt').textContent='USB';$('usbDot').style.background='var(--yel)';
- clearTimeout(connTimer);
- connTimer=setTimeout(()=>{if(connecting)usbFail(String(lastErr||'no answer from the USB plugin'))},25000);
- const list=(typeof drv==='string')?[drv]:DRIVER_SEQ;
- tryDriver(list,0);
+ if(!window.serial){dlog('USB plugin not loaded yet');if(Date.now()-T0>15000)usbFail('USB plugin not loaded');return}
+ connecting=true;lastErr='';$('usbTxt').textContent='USB connecting';dlog('connecting...');
+ clearTimeout(connTimer);connTimer=setTimeout(()=>{if(connecting)usbFail(String(lastErr||'no answer from the USB plugin (permission window not answered?)'))},12000);
+ tryDriver(0);
 }
-function tryDriver(list,i){
- if(i>=list.length){usbFail(String(lastErr||'no USB device found or permission denied'));return}
- const name=list[i],opts=name?{driver:name}:{};
- dlog('STEP 1 requestPermission '+(name||'default'));
+function tryDriver(i){
+ if(i>=DRIVERS.length){usbFail(String(lastErr||'no USB device found'));return}
+ dlog('try '+DRIVERS[i].label);
  try{
-  reqPerm(opts,()=>{
-   dlog('STEP 2 permission ok');
-   openPort(list,i);
-  },e=>{lastErr=e;dlog('permission error: '+e);tryDriver(list,i+1)});
- }catch(e){lastErr=e;dlog('exception: '+e);tryDriver(list,i+1)}
-}
-function registerReader(){
- try{
-  if(serial.readListener)serial.readListener(b=>onData(b,'L'),e=>dlog('read cb error '+e));
-  else if(serial.registerReadCallback)serial.registerReadCallback(b=>onData(b,'L'),e=>dlog('read cb error '+e));
-  else dlog('no listener API in plugin');
- }catch(e){dlog('read register: '+e)}
-}
-function openPort(list,i){
- dlog('STEP 3 open 9600 dtr+rts');
- try{
-  serial.open({baudRate:9600,dataBits:8,stopBits:1,parity:0,dtr:true,rts:true},()=>{
-   connecting=false;clearTimeout(connTimer);usb=true;usbSince=Date.now();
-   dlog('STEP 4 port open');
-   $('usbDot').style.background='var(--yel)';
-   if(!running&&!fault&&!doneShown){
-    $('msg').style.display='block';$('msg').style.background='#5a4a12';
-    $('msg').textContent='USB port open \u2014 waiting for data from the Mega...';
-   }
-   dlog('STEP 5 register read');
-   registerReader();
-   startPolling();
-   dlog('STEP 6 read registered');
-   /* the Mega auto-resets when the port opens; first request after 2 s */
-   setTimeout(()=>send('STATUS'),2000);
-   if(!running&&!fault)idleText();
-  },e=>{lastErr=e;dlog('open error: '+e);tryDriver(list,i+1)});
- }catch(e){lastErr=e;dlog('open exception: '+e);tryDriver(list,i+1)}
+  serial.requestPermission(DRIVERS[i].opts,()=>{
+   dlog('permission ok');
+   serial.open({baudRate:9600,dataBits:8,stopBits:1,parity:0,sleepOnPause:false},()=>{
+    connecting=false;clearTimeout(connTimer);usb=true;usbSince=Date.now();dlog('port open');
+    $('usbTxt').textContent='USB';$('usbDot').style.background='var(--go)';
+    if(!doneShown&&!fault&&!running)$('msg').style.display='none';
+    try{serial.registerReadCallback(onData,e=>dlog('read cb error '+e))}catch(e){dlog('registerReadCallback: '+e)}
+    send('STATUS');
+    if(!running&&!fault)idleText();
+   },e=>{lastErr=e;dlog('open error: '+e);tryDriver(i+1)});
+  },e=>{lastErr=e;dlog('permission error: '+e);tryDriver(i+1)});
+ }catch(e){lastErr=e;dlog('exception: '+e);tryDriver(i+1)}
 }
 function usbDiag(){
- ensureSerial();
  const age=lastRx?Math.round((Date.now()-lastRx)/1000)+' s ago':'never';
  const esc=t=>String(t).replace(/&/g,'&amp;').replace(/</g,'&lt;');
  open(`<h3>USB status</h3>
- <div style="font-size:15px;line-height:1.5">App v12 · Plugin: <b>${window.serial?'yes':'NO'}</b> · Port open: <b>${usb?'yes':'no'}</b> · Data: <b>${live?'yes':'no'}</b> (${age})<br>Packets: <b>${rxCount}</b> · Source: <b>${dataSrc==='L'?'readListener':dataSrc==='R'?'read() polling':'none'}</b> · read(): <b>${window.serial&&typeof serial.read==='function'?'yes':'no'}</b><br>Raw: <b>${esc(rawSample||'-')}</b><br>Last error: <b>${esc(lastErr||'-')}</b></div>
- <div style="font:11px monospace;background:#0b1522;border-radius:8px;padding:6px;margin-top:6px;white-space:pre-wrap;max-height:90px;overflow:auto">PREVIOUS RUN:\n${esc(prevLog.slice(-8).join('\n')||'-')}</div>
- <div style="font:11px monospace;background:#0b1522;border-radius:8px;padding:6px;margin-top:6px;white-space:pre-wrap;max-height:70px;overflow:auto">THIS RUN:\n${esc(dl.slice(-6).join('\n')||'-')}</div>
- <div class="acts"><button id="c">Close</button><button class="ok" id="rc2">Connect</button></div>
- <div class="acts"><button id="rc3">CH340</button><button id="rc4">CDC (16U2)</button><button id="rc5">CP210x</button></div>`,760);
- const go=d=>()=>{usb=false;connecting=false;clearTimeout(connTimer);stopPolling();close();usbConnect(d)};
- $('c').onclick=close;$('rc2').onclick=go();$('rc3').onclick=go('Ch34xSerialDriver');$('rc4').onclick=go('CdcAcmSerialDriver');$('rc5').onclick=go('Cp21xxSerialDriver');
+ <div style="font-size:15px;line-height:1.6">App version: <b>v5 USB-OTG</b><br>USB serial plugin (serial API): <b>${window.serial?'yes':'NO'}</b><br>Port open: <b>${usb?'yes':'no'}</b><br>Data from the Mega: <b>${live?'yes':'no'}</b> (last: ${age})<br>Selected mode: <b>${esc(modeName())}</b><br>Controller may be running: <b>${controllerMayRun?'yes':'no'}</b><br>Last error: <b>${esc(lastErr||'-')}</b></div>
+ <div style="font:12px monospace;background:#0b1522;border-radius:8px;padding:8px;margin-top:8px;white-space:pre-wrap;max-height:130px;overflow:auto">${esc(dl.join('\n')||'-')}</div>
+ <div class="acts"><button id="c">Close</button><button class="ok" id="rc2">Reconnect</button></div>`,720);
+ $('c').onclick=close;$('rc2').onclick=()=>{usb=false;connecting=false;clearTimeout(connTimer);close();usbConnect()};
 }
 $('usbChip').onclick=usbDiag;
-document.addEventListener('deviceready',()=>{
- dlog('deviceready');
- if(crashed){
-  const last=prevLog[prevLog.length-1].replace(/^.*?(STEP)/,'$1');
-  $('msg').style.display='block';$('msg').style.background='#6a1f2b';
-  $('msg').textContent='Last run closed at '+last+'. Auto-connect off. Tap USB.';
- }else setTimeout(()=>usbConnect(),1500);
-},false);
-/* every second: STATUS heartbeat while waiting for data, and one re-registration of the reader */
+document.addEventListener('deviceready',()=>{dlog('deviceready');usbConnect()},false);
 setInterval(()=>{
- if(!usb||live)return;
- const age=Date.now()-usbSince;
- if(age>2000)send('STATUS');
- if(!firstData&&!reReg&&age>4000){reReg=true;dlog('no data after 4 s - registering reader again');registerReader()}
-},1000);
-setInterval(()=>{
- if(usb&&!live&&Date.now()-usbSince>12000){
-  usb=false;stopPolling();dlog('no data from the Mega (packets '+rxCount+')');
-  try{serial.close(()=>{},()=>{})}catch(e){}
-  $('usbDot').style.background='var(--red)';
- }
- ensureSerial();
- if(!crashed&&!usb&&!connecting&&window.serial&&autoTries<3&&Date.now()-T0>8000){autoTries++;usbConnect()}
-},10000);
+ if(usb&&!live&&Date.now()-usbSince>8000){usb=false;dlog('no data from the Mega, reconnecting');try{serial.close(()=>{},()=>{})}catch(e){}}   /* cable pulled or no data: reconnect */
+ if(!usb&&!connecting&&window.serial)usbConnect();
+ else if(!window.serial&&Date.now()-T0>15000&&!connecting)usbConnect();
+},3000);
 
 /* fit the whole screen: fixed 1160px design width, scaled to the window, rotated if upright */
 function fit(){
@@ -658,11 +525,7 @@ function fit(){
 addEventListener('resize',fit);addEventListener('orientationchange',()=>setTimeout(fit,200));
 fit();setTimeout(fit,300);
 save();idleText();cycShow();updateModeChip();
-/* START stays disabled until live data arrives from the Mega */
-$('bStart').disabled=true;
-$('msg').style.display='block';$('msg').style.background='#6a1f2b';
-$('msg').textContent='Connect to the Arduino Mega and wait for live controller data before START.';
-setTimeout(()=>{if(!selectedMode)modeDialog()},500);
+setTimeout(()=>{if(!selectedMode&&!pendingMode&&!usb)modeDialog();else if(!selectedMode&&!pendingMode&&usb)modeDialog()},500);
 </script>
 </body>
 </html>

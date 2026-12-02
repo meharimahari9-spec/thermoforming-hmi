@@ -12,11 +12,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: arduino/compile-sketches@v1
-        with:
-          fqbn: arduino:avr:mega
-          sketch-paths: |
-            - thermoforming_controller
+      - uses: arduino/setup-arduino-cli@v2
+
+      # Finds the .ino file wherever it is in the repository and compiles it.
+      - name: Compile sketch for Arduino Mega
+        run: |
+          F=$(find . -path ./.git -prune -o -name '*.ino' -print | head -1)
+          if [ -z "$F" ]; then echo "ERROR: no .ino file found in the repository"; exit 1; fi
+          echo "Using $F"
+          N=$(basename "$F" .ino)
+          mkdir -p "$RUNNER_TEMP/sketch/$N"
+          cp "$F" "$RUNNER_TEMP/sketch/$N/$N.ino"
+          arduino-cli core update-index
+          arduino-cli core install arduino:avr
+          arduino-cli compile --fqbn arduino:avr:mega "$RUNNER_TEMP/sketch/$N"
 
   apk:
     name: Build Android APK

@@ -51,7 +51,18 @@ jobs:
         run: |
           cordova create app com.gear.thermoforming ThermoformingHMI
           rm -rf app/www
-          cp -r www app/www
+          mkdir -p app/www
+          if [ -f www/index.html ]; then
+            cp -r www/. app/www/
+          else
+            F=$(find . -path ./app -prune -o -path ./.git -prune -o -name index.html -print | head -1)
+            if [ -z "$F" ]; then echo "ERROR: index.html not found in the repository"; exit 1; fi
+            echo "Using $F"
+            cp "$F" app/www/index.html
+            D=$(dirname "$F")
+            [ -f "$D/logo.png" ] && cp "$D/logo.png" app/www/ || true
+          fi
+          ls -la app/www
 
       - name: Configure app
         working-directory: app

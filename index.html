@@ -102,7 +102,7 @@ button.chip{color:var(--tx)} button.chip b{color:var(--yel)}
 <div id="app">
  <div id="top" class="card">
   <img id="logo" src="logo.png" alt="" onerror="this.style.display='none'">
-  <div><h1>GEAR ELECTROMECHANICAL ENGINEERING<small>Thermoforming machine control  ·  v11</small></h1></div>
+  <div><h1>GEAR ELECTROMECHANICAL ENGINEERING<small>Thermoforming machine control  ·  v12</small></h1></div>
   <div class="sp"></div>
   <button class="chip" id="modeChip" type="button">MODE <b id="modeTxt">SELECT</b></button>
   <span class="chip" id="usbChip" style="cursor:pointer"><i id="usbDot"></i><span id="usbTxt">USB</span></span>
@@ -358,15 +358,18 @@ function ensureSerial(){
 
 function send(cmd){try{ensureSerial();if(usb&&window.serial)serial.write(cmd+'\n')}catch(e){}}
 function sendCfg(){send(S.timeSource==='POT'?'POTMODE':'HMIMODE');send('CFG,'+S.vac+','+S.fan+','+S.target+','+S.pcs)}
+let rxBytes=0,lastLine='';
 function onData(buf){
  let t='';
  if(typeof buf==='string')t=buf;
  else{try{t=new TextDecoder().decode(new Uint8Array(buf))}catch(e){t=String.fromCharCode.apply(null,new Uint8Array(buf))}}
+ rxBytes+=t.length;
  rx+=t;let i;
  while((i=rx.indexOf('\n'))>=0){const l=rx.slice(0,i).trim();rx=rx.slice(i+1);if(l)gotLine(l)}
  if(rx.length>200)rx='';
 }
 function gotLine(l){
+ lastLine=l;
  const p=l.split(',');
  if(p[0]==='P'&&p.length>=7){
   lastRx=Date.now();
@@ -455,7 +458,7 @@ setInterval(()=>{
   updateModeChip();cycShow();
  }},500);
 
-/* ---- USB connection (v11): persistent step log, limited auto-tries, manual driver buttons ---- */
+/* ---- USB connection (v12): persistent step log, limited auto-tries, manual driver buttons ---- */
 let prevLog=[];try{prevLog=JSON.parse(localStorage.getItem('usbLog')||'[]')}catch(e){}
 let dl=[];
 let connecting=false,lastErr='',usbSince=0,connTimer=null,firstData=false,autoTries=0;const T0=Date.now();
@@ -464,7 +467,7 @@ function dlog(t){
  if(dl.length>14)dl.shift();
  try{localStorage.setItem('usbLog',JSON.stringify(dl))}catch(e){}
 }
-dlog('--- app start v11 ---');
+dlog('--- app start v12 ---');
 /* did the previous run die in the middle of a USB step? */
 const crashed=prevLog.length>0&&/STEP [1-5]\b/.test(prevLog[prevLog.length-1]);
 const _onData=onData;
@@ -495,7 +498,7 @@ function usbConnect(drv){
   reqPerm(opts,()=>{
    dlog('STEP 2 permission ok');
    dlog('STEP 3 open 9600');
-   serial.open({baudRate:9600},()=>{
+   serial.open({baudRate:9600,dtr:true,rts:true},()=>{
     connecting=false;clearTimeout(connTimer);usb=true;usbSince=Date.now();
     dlog('STEP 4 port open');
     $('usbTxt').textContent='USB';$('usbDot').style.background='var(--go)';
@@ -518,7 +521,7 @@ function usbDiag(){
  const age=lastRx?Math.round((Date.now()-lastRx)/1000)+' s ago':'never';
  const esc=t=>String(t).replace(/&/g,'&amp;').replace(/</g,'&lt;');
  open(`<h3>USB status</h3>
- <div style="font-size:15px;line-height:1.5">App v11 · Plugin loaded: <b>${window.serial?'yes':'NO'}</b> · Port open: <b>${usb?'yes':'no'}</b> · Data: <b>${live?'yes':'no'}</b> (${age})<br>Last error: <b>${esc(lastErr||'-')}</b></div>
+ <div style="font-size:15px;line-height:1.5">App v12 · Plugin loaded: <b>${window.serial?'yes':'NO'}</b> · Port open: <b>${usb?'yes':'no'}</b> · Data: <b>${live?'yes':'no'}</b> (${age})<br>Bytes received: <b>${rxBytes}</b> · Last line: <b>${esc(lastLine||'-')}</b><br>Last error: <b>${esc(lastErr||'-')}</b></div>
  <div style="font:11px monospace;background:#0b1522;border-radius:8px;padding:6px;margin-top:6px;white-space:pre-wrap;max-height:90px;overflow:auto">PREVIOUS RUN:\n${esc(prevLog.slice(-8).join('\n')||'-')}</div>
  <div style="font:11px monospace;background:#0b1522;border-radius:8px;padding:6px;margin-top:6px;white-space:pre-wrap;max-height:70px;overflow:auto">THIS RUN:\n${esc(dl.slice(-5).join('\n')||'-')}</div>
  <div class="acts"><button id="c">Close</button><button class="ok" id="rc2">Connect</button></div>

@@ -6,193 +6,156 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   firmware:
-    name: Compile Arduino Mega sketch
+    name: Compile Arduino Mega 2560 firmware
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
       - name: Find Arduino sketch
-        id: find
+        id: find-sketch
+        shell: bash
         run: |
-          INO=$(find . -name '*.ino' | head -n 1)
-          if [ -z "$INO" ]; then
-            echo "found=false" >> "$GITHUB_OUTPUT"
-            echo "No .ino file in repo - skipping firmware build"
-          else
-            NAME=$(basename "$INO" .ino)
-            mkdir -p "build/sketch/$NAME"
-            cp "$INO" "build/sketch/$NAME/$NAME.ino"
-            echo "found=true" >> "$GITHUB_OUTPUT"
-            echo "dir=build/sketch/$NAME" >> "$GITHUB_OUTPUT"
-            echo "Using sketch: $INO"
+          INO="Thermoforming_Mega2560_Controller.ino"
+          if [ ! -f "$INO" ]; then
+            echo "::error::Thermoforming_Mega2560_Controller.ino not found in repository root."
+            exit 1
           fi
+          if [ -z "$INO" ]; then
+            echo "::error::No Arduino .ino file found. Add Thermoforming_Mega2560_Controller.ino."
+            exit 1
+          fi
+          NAME=$(basename "$INO" .ino)
+          mkdir -p "build/sketch/$NAME"
+          cp "$INO" "build/sketch/$NAME/$NAME.ino"
+          echo "found=true" >> "$GITHUB_OUTPUT"
+          echo "sketch_dir=build/sketch/$NAME" >> "$GITHUB_OUTPUT"
+          echo "Using sketch: $INO"
 
-      - name: Install arduino-cli
-        if: steps.find.outputs.found == 'true'
+      - name: Install Arduino CLI
         uses: arduino/setup-arduino-cli@v2
 
-      - name: Install AVR core
-        if: steps.find.outputs.found == 'true'
+      - name: Install Arduino AVR core
         run: |
           arduino-cli core update-index
           arduino-cli core install arduino:avr
 
-      - name: Compile for Mega 2560
-        if: steps.find.outputs.found == 'true'
+      - name: Compile for Arduino Mega 2560
         run: |
           arduino-cli compile \
             --fqbn arduino:avr:mega:cpu=atmega2560 \
+            --warnings all \
             --output-dir build/firmware \
-            "${{ steps.find.outputs.dir }}"
+            "${{ steps.find-sketch.outputs.sketch_dir }}"
 
-      - name: Upload firmware
-        if: steps.find.outputs.found == 'true'
+      - name: Upload Mega firmware HEX
         uses: actions/upload-artifact@v4
         with:
-          name: mega-firmware
+          name: mega2560-firmware
           path: build/firmware/*.hex
+          if-no-files-found: error
+          retention-days: 14
 
   apk:
-    name: Build Android HMI APK (target SDK 30)
+    name: Build Android HMI APK (USB OTG)
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     env:
       ANDROID_HOME: /usr/local/lib/android/sdk
       ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
-      USB_PLUGIN: https://github.com/king2088/cordova-plugin-usbserialport.git
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-      - uses: actions/setup-node@v4
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: '20.19.0'
 
-      # sdkmanager runs with the runner's default Java.
-      - name: Install Android SDK 30 components
-        run: |
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-30" "build-tools;30.0.3" || true
-
-      # cordova-android 10 builds with Gradle 7.x, which needs Java 11.
-      - uses: actions/setup-java@v4
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 11
+          java-version: '17'
 
-      # Replace the runner's Gradle 9 (needs Java 17) with Gradle 7.6.4 on PATH.
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: 7.6.4
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
 
-      - name: Check tool versions
+      - name: Install Android SDK packages
         run: |
-          java -version
-          gradle --version
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
 
-      - name: Prepare Cordova project
+      - name: Find HMI HTML
+        id: find-hmi
+        shell: bash
         run: |
-          echo "=== PNG files in repo ==="
-          find . -iname '*.png' -not -path './node_modules/*' -not -path './app/*' -not -path './platforms/*' || true
-
-          HTML=""; BEST=-1
-          for f in $(find . -name 'index.html' -not -path './node_modules/*' -not -path './platforms/*' -not -path './app/*'); do
-            v=$(grep -o 'machine control[^v]*v[0-9]*' "$f" | grep -o '[0-9]*$' | head -n 1); v=${v:-0}
-            echo "Found $f (version v$v)"
-            if [ "$v" -gt "$BEST" ]; then BEST=$v; HTML=$f; fi
-          done
-          if [ -z "$HTML" ]; then
-            echo "::error::No index.html found in the repo. Upload the HMI code as index.html (or www/index.html)."
+          HTML="index.html"
+          if [ ! -f "$HTML" ]; then
+            echo "::error::index.html not found in repository root."
             exit 1
           fi
-          echo "Using HMI file: $HTML (v$BEST)"
-          mkdir -p app/www
-          cp "$HTML" app/www/index.html
-
-          LOGO=$(find . -iname 'logo*.png' -not -path './app/*' -not -path './node_modules/*' -not -path './platforms/*' | head -n 1)
-          if [ -n "$LOGO" ]; then
-            cp "$LOGO" app/www/logo.png
-            echo "Using logo: $LOGO"
-          else
-            echo "WARNING: no logo*.png found - HMI will run without a header logo"
+          if [ -z "$HTML" ]; then
+            echo "::error::index.html not found in repository root or subfolders."
+            exit 1
           fi
+          echo "html=$HTML" >> "$GITHUB_OUTPUT"
+          echo "Using HMI: $HTML"
 
-          ICON=$(find . -iname 'icon*.png' -not -path './app/*' -not -path './node_modules/*' -not -path './platforms/*' | head -n 1)
-          if [ -n "$ICON" ]; then
-            cp "$ICON" app/icon.png
-            echo "Using app icon: $ICON"
-          else
-            echo "WARNING: no icon*.png found - default Cordova icon will be used"
-          fi
+      - name: Install Cordova CLI
+        run: npm install --global cordova@12
 
+      - name: Create Cordova project and copy HMI
+        run: |
+          cordova create app com.gear.thermoforming "Thermoforming HMI"
+          cp "${{ steps.find-hmi.outputs.html }}" app/www/index.html
+          if [ -f logo.png ]; then cp logo.png app/www/logo.png; fi
+          if [ -f icon.png ]; then cp icon.png app/www/icon.png; fi
           cat > app/config.xml <<'EOF'
           <?xml version="1.0" encoding="UTF-8"?>
-          <widget id="com.gear.thermoforming" version="10.0.0"
+          <widget id="com.gear.thermoforming" version="5.1.0"
                   xmlns="http://www.w3.org/ns/widgets"
                   xmlns:cdv="http://cordova.apache.org/ns/1.0">
             <name>Thermoforming HMI</name>
-            <description>Thermoforming machine control HMI</description>
+            <description>Thermoforming machine control HMI with USB OTG serial</description>
             <content src="index.html" />
             <access origin="*" />
             <allow-intent href="*" />
             <preference name="Orientation" value="landscape" />
             <preference name="Fullscreen" value="true" />
-            <preference name="android-minSdkVersion" value="26" />
+            <preference name="android-minSdkVersion" value="24" />
           </widget>
           EOF
 
-          if [ -f app/icon.png ]; then
-            sed -i 's#</widget>#  <platform name="android"><icon src="icon.png" /></platform>\n</widget>#' app/config.xml
-          fi
-          cat app/config.xml
-
-      - name: Install Cordova
-        run: npm install -g cordova@12
-
-      - name: Add Android platform 10 (target SDK 30)
+      - name: Add Android platform
         working-directory: app
-        run: cordova platform add android@10.1.2
+        run: cordova platform add android@14.0.1
 
-      - name: Add USB serial plugin
+      - name: Add USB OTG serial plugin
         working-directory: app
         run: |
-          echo "Installing plugin: $USB_PLUGIN"
-          cordova plugin add "$USB_PLUGIN"
+          # This plugin exposes the global `serial` API used by index.html:
+          # requestPermission(opts, success, error), open(), write(), registerReadCallback(), close().
+          cordova plugin add https://github.com/king2088/cordova-plugin-usbserialport.git
           cordova plugin ls
 
-      # Patch the plugin's Java for Android 12/13/14 rules.
-      #  - newer constants are replaced with their numeric values (SDK 30 does not know them)
-      #  - PendingIntent.getBroadcast with flags 0 / FLAG_UPDATE_CURRENT gets FLAG_MUTABLE (33554432)
-      #  - registerReceiver(receiver, filter) gets RECEIVER_EXPORTED (2)
-      - name: Patch USB plugin for Android 12/13/14
+      - name: Check Cordova Android requirements
         working-directory: app
-        run: |
-          FILES=$(grep -rlE "PendingIntent|registerReceiver" plugins platforms/android/app/src/main/java --include=*.java 2>/dev/null | sort -u || true)
-          echo "Java files to patch:"
-          echo "$FILES"
-          for f in $FILES; do
-            echo "=== BEFORE: $f"
-            grep -nE "PendingIntent|registerReceiver|FLAG_|RECEIVER_" "$f" || true
-            perl -0pi -e '
-              s/PendingIntent\.FLAG_MUTABLE/33554432/g;
-              s/PendingIntent\.FLAG_IMMUTABLE/67108864/g;
-              s/Context\.RECEIVER_NOT_EXPORTED/4/g;
-              s/Context\.RECEIVER_EXPORTED/2/g;
-              s/(PendingIntent\.getBroadcast\([^;]*,\s*)0(\s*\)\s*;)/${1}33554432${2}/g;
-              s/(PendingIntent\.getBroadcast\([^;]*PendingIntent\.FLAG_UPDATE_CURRENT)(\s*\)\s*;)/$1 | 33554432$2/g;
-              s/(registerReceiver\(\s*\w+\s*,\s*\w+\s*)\)/$1, 2)/g;
-              s/(registerReceiver\(\s*\w+\s*,\s*new IntentFilter\([^()]*\)\s*)\)/$1, 2)/g;
-            ' "$f"
-            echo "=== AFTER: $f"
-            grep -nE "PendingIntent|registerReceiver|33554432|67108864" "$f" || true
-          done
+        run: cordova requirements android
 
       - name: Build debug APK
         working-directory: app
-        run: cordova build android --debug
+        run: cordova build android --debug -- --packageType=apk
 
-      - name: Upload APK
+      - name: Upload Android APK
         uses: actions/upload-artifact@v4
         with:
-          name: thermoforming-hmi-apk
+          name: thermoforming-hmi-usb-otg-apk
           path: app/platforms/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14

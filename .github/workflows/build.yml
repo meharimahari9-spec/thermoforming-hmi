@@ -1,161 +1,71 @@
-name: Build HMI APK and Mega firmware
+name: Build HMI APK and firmware
 
 on:
   push:
     branches: [main]
-  pull_request:
   workflow_dispatch:
-
-permissions:
-  contents: read
 
 jobs:
   firmware:
-    name: Compile Arduino Mega 2560 firmware
+    name: Compile Arduino Mega firmware
     runs-on: ubuntu-latest
-    timeout-minutes: 20
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Find Arduino sketch
-        id: find-sketch
-        shell: bash
-        run: |
-          INO="Thermoforming_Mega2560_Controller.ino"
-          if [ ! -f "$INO" ]; then
-            echo "::error::Thermoforming_Mega2560_Controller.ino not found in repository root."
-            exit 1
-          fi
-          if [ -z "$INO" ]; then
-            echo "::error::No Arduino .ino file found. Add Thermoforming_Mega2560_Controller.ino."
-            exit 1
-          fi
-          NAME=$(basename "$INO" .ino)
-          mkdir -p "build/sketch/$NAME"
-          cp "$INO" "build/sketch/$NAME/$NAME.ino"
-          echo "found=true" >> "$GITHUB_OUTPUT"
-          echo "sketch_dir=build/sketch/$NAME" >> "$GITHUB_OUTPUT"
-          echo "Using sketch: $INO"
-
-      - name: Install Arduino CLI
-        uses: arduino/setup-arduino-cli@v2
-
-      - name: Install Arduino AVR core
-        run: |
-          arduino-cli core update-index
-          arduino-cli core install arduino:avr
-
-      - name: Compile for Arduino Mega 2560
-        run: |
-          arduino-cli compile \
-            --fqbn arduino:avr:mega:cpu=atmega2560 \
-            --warnings all \
-            --output-dir build/firmware \
-            "${{ steps.find-sketch.outputs.sketch_dir }}"
-
-      - name: Upload Mega firmware HEX
-        uses: actions/upload-artifact@v4
+      - uses: arduino/compile-sketches@v1
         with:
-          name: mega2560-firmware
-          path: build/firmware/*.hex
-          if-no-files-found: error
-          retention-days: 14
+          fqbn: arduino:avr:mega
+          sketch-paths: |
+            - thermoforming_controller
 
   apk:
-    name: Build Android HMI APK (USB OTG)
+    name: Build Android APK
     runs-on: ubuntu-latest
-    timeout-minutes: 30
-    env:
-      ANDROID_HOME: /usr/local/lib/android/sdk
-      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Set up Node.js 20
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20.19.0'
-
-      - name: Set up Java 17
-        uses: actions/setup-java@v4
+      - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android SDK packages
-        run: |
-          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
-
-      - name: Find HMI HTML
-        id: find-hmi
-        shell: bash
-        run: |
-          HTML="index.html"
-          if [ ! -f "$HTML" ]; then
-            echo "::error::index.html not found in repository root."
-            exit 1
-          fi
-          if [ -z "$HTML" ]; then
-            echo "::error::index.html not found in repository root or subfolders."
-            exit 1
-          fi
-          echo "html=$HTML" >> "$GITHUB_OUTPUT"
-          echo "Using HMI: $HTML"
-
-      - name: Install Cordova CLI
-        run: npm install --global cordova@12
-
-      - name: Create Cordova project and copy HMI
-        run: |
-          cordova create app com.gear.thermoforming "Thermoforming HMI"
-          cp "${{ steps.find-hmi.outputs.html }}" app/www/index.html
-          if [ -f logo.png ]; then cp logo.png app/www/logo.png; fi
-          if [ -f icon.png ]; then cp icon.png app/www/icon.png; fi
-          cat > app/config.xml <<'EOF'
-          <?xml version="1.0" encoding="UTF-8"?>
-          <widget id="com.gear.thermoforming" version="5.1.0"
-                  xmlns="http://www.w3.org/ns/widgets"
-                  xmlns:cdv="http://cordova.apache.org/ns/1.0">
-            <name>Thermoforming HMI</name>
-            <description>Thermoforming machine control HMI with USB OTG serial</description>
-            <content src="index.html" />
-            <access origin="*" />
-            <allow-intent href="*" />
-            <preference name="Orientation" value="landscape" />
-            <preference name="Fullscreen" value="true" />
-            <preference name="android-minSdkVersion" value="24" />
-          </widget>
-          EOF
-
-      - name: Add Android platform
-        working-directory: app
-        run: cordova platform add android@14.0.1
-
-      - name: Add USB OTG serial plugin
-        working-directory: app
-        run: |
-          # This plugin exposes the global `serial` API used by index.html:
-          # requestPermission(opts, success, error), open(), write(), registerReadCallback(), close().
-          cordova plugin add https://github.com/king2088/cordova-plugin-usbserialport.git
-          cordova plugin ls
-
-      - name: Check Cordova Android requirements
-        working-directory: app
-        run: cordova requirements android
-
-      - name: Build debug APK
-        working-directory: app
-        run: cordova build android --debug -- --packageType=apk
-
-      - name: Upload Android APK
-        uses: actions/upload-artifact@v4
+      - uses: actions/setup-node@v4
         with:
-          name: thermoforming-hmi-usb-otg-apk
-          path: app/platforms/android/app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
-          retention-days: 14
+          node-version: '20'
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK parts
+        run: sdkmanager "platforms;android-34" "build-tools;34.0.0"
+
+      - name: Install Cordova
+        run: npm install -g cordova@12
+
+      - name: Create Cordova project
+        run: |
+          cordova create app com.gear.thermoforming ThermoformingHMI
+          rm -rf app/www
+          cp -r www app/www
+
+      - name: Configure app
+        working-directory: app
+        run: |
+          # targetSdk 30 avoids the Android 12/14 USB-permission crash in the
+          # cordovarduino plugin. The APK is installed directly, not via Play Store.
+          sed -i 's#</widget>#    <preference name="android-targetSdkVersion" value="30" />\n    <preference name="Orientation" value="landscape" />\n    <preference name="Fullscreen" value="true" />\n</widget>#' config.xml
+          cat config.xml
+
+      - name: Add Android platform and USB plugin
+        working-directory: app
+        run: |
+          cordova platform add android@13
+          cordova plugin add cordovarduino
+
+      - name: Build APK
+        working-directory: app
+        run: cordova build android --debug
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: thermoforming-hmi-apk
+          path: app/platforms/android/app/build/outputs/apk/debug/*.apk

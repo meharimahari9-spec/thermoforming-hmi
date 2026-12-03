@@ -209,20 +209,21 @@ function selectMode(mode){
 
 
 /* ---------- sequence ---------- */
-const OUTS=['CLAMP_SOL','HEATER_MOVE_IN','HEATER_MOVE_OUT','MOLD_DOWN_SOL','MOLD_UP_SOL','VACUUM_PUMP','VACUUM_SOL','PLUG_SOL','RELEASE_SOL','MOTOR_RELAY'];
+const OUTS=['CLAMP_SOL','CLAMP_OPEN_SOL','HEATER_MOVE_IN','HEATER_MOVE_OUT','MOLD_DOWN_SOL','MOLD_UP_SOL','VACUUM_PUMP','VACUUM_SOL','PLUG_SOL','RELEASE_SOL','MOTOR_RELAY'];
 const STEPS=[
+ {n:'Feed material', ms:()=>1500, motor:1,           o:['MOTOR_RELAY']},
  {n:'Clamp sheet',   ms:()=>1200, clamp:1,           o:['CLAMP_SOL']},
- {n:'Heater in',     ms:()=>1500, clamp:1,heater:1,hot:1,o:['CLAMP_SOL','HEATER_MOVE_IN']},
- {n:'Heating + soak',ms:()=>4000, clamp:1,heater:1,heat:1,hot:1,sag:1,o:['CLAMP_SOL']},
- {n:'Heater out',    ms:()=>1500, clamp:1,hot:1,sag:1,o:['CLAMP_SOL','HEATER_MOVE_OUT']},
- {n:'Mold up',       ms:()=>1200, clamp:1,mold:1,warm:1,o:['CLAMP_SOL','MOLD_UP_SOL']},
- {n:'Plug down',     ms:()=>1000, clamp:1,mold:1,warm:1,plug:1,o:['CLAMP_SOL','PLUG_SOL']},
- {n:'Vacuum forming',ms:()=>S.vac*1000,clamp:1,mold:1,plug:1,vac:1,o:['CLAMP_SOL','PLUG_SOL','VACUUM_PUMP','VACUUM_SOL']},
- {n:'Plug up',       ms:()=>1000, clamp:1,mold:1,vac:1,o:['CLAMP_SOL','VACUUM_PUMP','VACUUM_SOL']},
- {n:'Cooling',       ms:()=>S.fan*1000,clamp:1,mold:1,formed:1,o:['CLAMP_SOL']},
- {n:'Mold down',     ms:()=>1200, clamp:1,           o:['CLAMP_SOL','MOLD_DOWN_SOL']},
- {n:'Release part',  ms:()=>1000,                    o:['RELEASE_SOL']},
- {n:'Pull material', ms:()=>1500, motor:1,           o:['MOTOR_RELAY']}
+ {n:'Heater in',     ms:()=>1500, clamp:1,heater:1,hot:1,o:['HEATER_MOVE_IN']},
+ {n:'Heating + soak',ms:()=>4000, clamp:1,heater:1,heat:1,hot:1,sag:1,o:[]},
+ {n:'Heater out',    ms:()=>1500, clamp:1,hot:1,sag:1,o:['HEATER_MOVE_OUT']},
+ {n:'Mold up',       ms:()=>1200, clamp:1,mold:1,warm:1,o:['MOLD_UP_SOL']},
+ {n:'Plug down',     ms:()=>1000, clamp:1,mold:1,warm:1,plug:1,o:['PLUG_SOL']},
+ {n:'Vacuum forming',ms:()=>S.vac*1000,clamp:1,mold:1,plug:1,vac:1,o:['PLUG_SOL','VACUUM_PUMP','VACUUM_SOL']},
+ {n:'Plug up',       ms:()=>1000, clamp:1,mold:1,vac:1,o:['VACUUM_PUMP','VACUUM_SOL']},
+ {n:'Cooling',       ms:()=>S.fan*1000,clamp:1,mold:1,formed:1,o:[]},
+ {n:'Mold down',     ms:()=>1200, clamp:1,           o:['MOLD_DOWN_SOL']},
+ {n:'Release part',  ms:()=>1000, clamp:1,           o:['RELEASE_SOL']},
+ {n:'Open clamp',    ms:()=>1200,                    o:['CLAMP_OPEN_SOL']}
 ];
 $('steps').innerHTML=STEPS.map((s,i)=>`<li id="s${i}">${s.n}</li>`).join('');
 $('outs').innerHTML=OUTS.map(o=>`<span id="o_${o}">${o}</span>`).join('');
@@ -335,8 +336,8 @@ $('bOff').onclick=()=>{open(`<h3>Shut down the HMI?</h3><p>HMI shutdown does not
                  S,<state>,<outputMask>,<heaterReady>,<faultCode> (every 200 ms)
                  E,CYCLE | E,TARGET
    The Mega runs both DRY RUN and PRODUCTION sequences. This HMI does not drive outputs. */
-const ST2STEP={1:0,2:1,3:2,4:3,5:4,6:4,18:5,7:6,8:6,19:7,9:8,10:8,11:9,12:10,13:11,14:11};
-const BITS=['CLAMP_SOL','HEATER_MOVE_IN','HEATER_MOVE_OUT','MOLD_DOWN_SOL','MOLD_UP_SOL','VACUUM_PUMP','VACUUM_SOL','RELEASE_SOL',null,'PLUG_SOL','MOTOR_RELAY'];
+const ST2STEP={20:0,1:1,2:2,3:3,4:4,5:5,6:5,18:6,7:7,8:7,19:8,9:9,10:9,11:10,12:11,21:12,14:12};
+const BITS=['CLAMP_SOL','HEATER_MOVE_IN','HEATER_MOVE_OUT','MOLD_DOWN_SOL','MOLD_UP_SOL','VACUUM_PUMP','VACUUM_SOL','RELEASE_SOL',null,'PLUG_SOL','MOTOR_RELAY','CLAMP_OPEN_SOL'];
 
 /* ---- find the USB serial plugin object, whatever its global name is ---- */
 let _plugNote=false;
@@ -409,7 +410,7 @@ function applyLive(){
   paint({o});clearSteps();
   $('step').textContent=st===17?'Power recovery':'Fault';$('step').style.color='var(--red)';setState('FAULT','fault');
   $('msg').style.display='block';$('msg').style.background='#6a1f2b';
-  const faultNames={1:'E-STOP active',2:'Clamp did not close',3:'Heater did not move IN',4:'Heating timeout',5:'Heater did not move OUT',6:'Mold did not move UP',7:'Mold UP limit lost',8:'Mold did not move DOWN',9:'Roller did not finish',10:'Power interruption recovery',11:'HMI E-STOP',12:'Plug did not move DOWN',13:'Plug did not move UP',14:'Plug is not UP'};
+  const faultNames={1:'E-STOP active',2:'Clamp did not close',3:'Heater did not move IN',4:'Heating timeout',5:'Heater did not move OUT',6:'Mold did not move UP',7:'Mold UP limit lost',8:'Mold did not move DOWN',9:'Roller did not finish',10:'Power interruption recovery',11:'HMI E-STOP',12:'Plug did not move DOWN',13:'Plug did not move UP',14:'Plug is not UP',15:'Clamp did not open',16:'Mold is not DOWN'};
   $('msg').textContent=st===17?'POWER RECOVERY: machine was stopped mid-cycle. Press STOP to reset.':(faultNames[mach.fault]||('Controller fault '+mach.fault))+'. Press STOP to reset.';
   $('bStart').disabled=true;$('bSet').disabled=true;updateModeChip();return}
  if(fault){fault=false;if(!doneShown)$('msg').style.display='none'}

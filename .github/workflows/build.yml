@@ -90,6 +90,43 @@ jobs:
           sed -i 's#</widget>#    <preference name="android-targetSdkVersion" value="30" />\n    <preference name="android-compileSdkVersion" value="34" />\n    <preference name="Orientation" value="landscape" />\n    <preference name="Fullscreen" value="true" />\n</widget>#' config.xml
           cat config.xml
 
+      # App icon: adaptive icon (logo on a dark background), so Android does not
+      # put the logo inside a white frame. Made from app_icon.png in the repository.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Make app icon (no white frame)
+        run: |
+          if [ ! -f app_icon.png ]; then echo "app_icon.png not found, default icon kept"; exit 0; fi
+          python -m pip install --quiet pillow
+          python - <<'PY'
+          from PIL import Image
+          import os
+          src = Image.open('app_icon.png').convert('RGBA')
+          out = 'app/res/icon/android'
+          os.makedirs(out, exist_ok=True)
+          bg_color = (11, 21, 34, 255)
+          dens = {'mdpi': 1, 'hdpi': 1.5, 'xhdpi': 2, 'xxhdpi': 3, 'xxxhdpi': 4}
+          for name, k in dens.items():
+              s = int(108 * k)
+              fg = Image.new('RGBA', (s, s), (0, 0, 0, 0))
+              d = int(s * 0.68)
+              fg.alpha_composite(src.resize((d, d), Image.LANCZOS), ((s - d) // 2, (s - d) // 2))
+              fg.save(out + '/fg-' + name + '.png')
+              Image.new('RGBA', (s, s), bg_color).save(out + '/bg-' + name + '.png')
+              n = int(48 * k)
+              src.resize((n, n), Image.LANCZOS).save(out + '/legacy-' + name + '.png')
+          PY
+          cp app_icon.png app/www/logo.png
+          TAGS=""
+          for d in mdpi hdpi xhdpi xxhdpi xxxhdpi; do
+            TAGS="$TAGS<icon density=\"$d\" src=\"res/icon/android/legacy-$d.png\" foreground=\"res/icon/android/fg-$d.png\" background=\"res/icon/android/bg-$d.png\" />"
+          done
+          sed -i "s#</widget>#<platform name=\"android\">$TAGS</platform>\n</widget>#" app/config.xml
+          ls -la app/res/icon/android
+          cat app/config.xml
+
       - name: Add Android platform and USB plugin
         working-directory: app
         run: |

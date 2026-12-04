@@ -132,6 +132,8 @@ jobs:
         run: |
           cordova platform add android@13
           cordova plugin add cordovarduino
+          # keeps the screen on while the HMI is open
+          cordova plugin add cordova-plugin-insomnia
 
       - name: Build APK
         working-directory: app

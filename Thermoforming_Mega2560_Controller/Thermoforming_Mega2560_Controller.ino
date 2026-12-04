@@ -1,11 +1,16 @@
-// THERMOFORMING MACHINE CONTROLLER - Arduino Mega 2560   (v12.1, pairs with HMI v12)
+// THERMOFORMING MACHINE CONTROLLER - Arduino Mega 2560   (v12.3, pairs with HMI v12.3)
 // v12: cycle order follows the machine: FEED (roller) -> CLAMP CLOSE -> HEATER IN
 //      -> wait TEMP_READY + soak -> HEATER OUT -> MOLD UP -> PLUG DOWN -> VACUUM
 //      -> PLUG UP -> COOLING -> MOLD DOWN -> RELEASE -> CLAMP OPEN.
 //      HOME: plug UP, heater OUT, mold DOWN, clamp OPEN. Clamp-open coil on pin 51.
 // v12.1: state dispatch uses if/else instead of switch (the switch jump table
 //      failed on the real Mega with the ArduinoDroid compiler).
-// Modes: PRODUCTION (real limit switches) and DRY RUN (timed simulated travel)
+// v12.2: relay board is active LOW. Runs without the HMI: the last mode chosen on
+//      the HMI is saved; after power-up with no HMI, the physical START button homes
+//      the machine in that mode, and START again runs a cycle. A cycle in progress
+//      finishes even if the USB cable is pulled (the Mega needs its own power supply).
+// v12.3: a repeated MODE command (the HMI sends it on START and on reconnect)
+//      no longer restarts homing. DRY RUN homing is 5 s per step (cycle steps 30 s).
 // Serial HMI protocol: MODE,DRYRUN | MODE,PRODUCTION
 // CFG,<forming sec>,<cooling sec>,<target pieces>,<pieces per cycle>
 // START | STOP | ESTOP | STATUS | COUNTRESET | POTMODE | HMIMODE
@@ -49,8 +54,8 @@ const byte ALARM_BUZZER = 48;
 const byte PLUG_SOL = 49;
 const byte ROLLER_MOTOR = 50;
 
-// Set this to false if your relay board is active LOW.
-const bool RELAY_ACTIVE_HIGH = true;
+// false = relay board is active LOW (relay ON when the pin is LOW).
+const bool RELAY_ACTIVE_HIGH = false;
 
 const byte ESTOP_TRIPPED_LEVEL = HIGH;
 const bool TEMP_READY_ACTIVE_HIGH = true;
@@ -67,6 +72,7 @@ const unsigned long PLUG_TRAVEL_MS = 30000;
 const unsigned long ROLLER_TRAVEL_MS = 30000;
 const unsigned long DRY_SOAK_TIME = 30000;
 const unsigned long DRY_RELEASE_TIME = 30000;
+const unsigned long DRY_HOME_STEP_MS = 5000;   // DRY RUN homing: 5 s per step
 
 const unsigned long SOAK_TIME = 5000;
 // PRODUCTION: a move that has not reached its limit switch within 30 s is a fault.
@@ -263,6 +269,13 @@ void allOutputsOff() {
       relay(OUT_PIN[i], false);
     }
   }
+}
+
+// ---------------- EEPROM saved mode ----------------
+const int MODE_ADDR = 8;   // 0 = PRODUCTION, 1 = DRY RUN, other = never chosen
+
+void saveMode() {
+  EEPROM.update(MODE_ADDR, (byte)machineMode);
 }
 
 // ---------------- EEPROM power journal ----------------
@@ -466,15 +479,19 @@ void handleHmi(char *cmd) {
     }
 
     if (!strcmp(cmd + 5, "DRYRUN")) {
+      bool changed = !modeChosen || machineMode != MODE_DRYRUN;
       machineMode = MODE_DRYRUN;
       modeChosen = true;
-      if (state == ST_HOME) enterState(ST_HOME);
+      saveMode();
+      if (state == ST_HOME && changed) enterState(ST_HOME);
       Serial.println("E,MODE,DRYRUN");
     }
     else if (!strcmp(cmd + 5, "PRODUCTION")) {
+      bool changed = !modeChosen || machineMode != MODE_PRODUCTION;
       machineMode = MODE_PRODUCTION;
       modeChosen = true;
-      if (state == ST_HOME) enterState(ST_HOME);
+      saveMode();
+      if (state == ST_HOME && changed) enterState(ST_HOME);
       Serial.println("E,MODE,PRODUCTION");
     }
     else {
@@ -706,16 +723,27 @@ void setup() {
 void handleHome(unsigned long now, unsigned long el, bool startEdge) {
   allOutputsOff();
 
-  if (!modeChosen) return;
+  if (!modeChosen) {
+    // No HMI yet: the physical START button starts homing, using the mode
+    // last chosen on the HMI (PRODUCTION if none was ever chosen).
+    if (startEdge) {
+      byte m = EEPROM.read(MODE_ADDR);
+      machineMode = (m == MODE_DRYRUN) ? MODE_DRYRUN : MODE_PRODUCTION;
+      modeChosen = true;
+      enterState(ST_HOME);
+      Serial.println(machineMode == MODE_DRYRUN ? "E,MODE,DRYRUN" : "E,MODE,PRODUCTION");
+    }
+    return;
+  }
 
   if (machineMode == MODE_DRYRUN) {
-    if (el < HEATER_TRAVEL_MS) {
+    if (el < DRY_HOME_STEP_MS) {
       relay(HEATER_MOVE_OUT, true);
     }
-    else if (el < HEATER_TRAVEL_MS + MOLD_TRAVEL_MS) {
+    else if (el < 2 * DRY_HOME_STEP_MS) {
       relay(MOLD_DOWN_SOL, true);
     }
-    else if (el < HEATER_TRAVEL_MS + MOLD_TRAVEL_MS + CLAMP_TRAVEL_MS) {
+    else if (el < 3 * DRY_HOME_STEP_MS) {
       relay(CLAMP_OPEN_SOL, true);
     }
     else {

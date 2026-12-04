@@ -1,20 +1,20 @@
-// THERMOFORMING MACHINE CONTROLLER - Arduino Mega 2560   (v11, pairs with HMI v11)
-// v11: DRY RUN no longer counts production; homing waits for plug UP before the
-//      heater moves IN; TEMP and SHUTDOWN_CONFIRM are acknowledged.
+// THERMOFORMING MACHINE CONTROLLER - Arduino Mega 2560   (v12.1, pairs with HMI v12)
+// v12: cycle order follows the machine: FEED (roller) -> CLAMP CLOSE -> HEATER IN
+//      -> wait TEMP_READY + soak -> HEATER OUT -> MOLD UP -> PLUG DOWN -> VACUUM
+//      -> PLUG UP -> COOLING -> MOLD DOWN -> RELEASE -> CLAMP OPEN.
+//      HOME: plug UP, heater OUT, mold DOWN, clamp OPEN. Clamp-open coil on pin 51.
+// v12.1: state dispatch uses if/else instead of switch (the switch jump table
+//      failed on the real Mega with the ArduinoDroid compiler).
 // Modes: PRODUCTION (real limit switches) and DRY RUN (timed simulated travel)
 // Serial HMI protocol: MODE,DRYRUN | MODE,PRODUCTION
 // CFG,<forming sec>,<cooling sec>,<target pieces>,<pieces per cycle>
 // START | STOP | ESTOP | STATUS | COUNTRESET | POTMODE | HMIMODE
-// TEMP,<C>  (acknowledged only: heater temperature is set on the external
-//            temperature controller, which drives TEMP_READY_SIGNAL)
-// SHUTDOWN_CONFIRM (acknowledged only, no machine action)
 // STATUS: S,<state>,<outputMask>,<tempReady>,<faultCode>
 // Production: P,<cycles>,<target>,<pieces/cycle>,<total pieces>,<forming sec>,<cooling sec>
 //
 // IMPORTANT:
 // Test first with actuator, heater and motor power disconnected.
 // Hardware E-STOP must independently remove hazardous power.
-// Confirm relay polarity and wiring before connecting loads.
 
 #include <EEPROM.h>
 
@@ -36,7 +36,8 @@ const byte PLUG_UP_LIMIT = 35;
 const byte PLUG_DOWN_LIMIT = 36;
 const byte TIME_POT = A1;
 
-const byte CLAMP_SOL = 40;
+const byte CLAMP_SOL = 40;        // 5/2 double-solenoid valve: CLOSE coil
+const byte CLAMP_OPEN_SOL = 51;   // 5/2 double-solenoid valve: OPEN coil
 const byte HEATER_MOVE_IN = 41;
 const byte HEATER_MOVE_OUT = 42;
 const byte MOLD_DOWN_SOL = 43;
@@ -58,14 +59,19 @@ const byte RELAY_ON = RELAY_ACTIVE_HIGH ? HIGH : LOW;
 const byte RELAY_OFF = RELAY_ACTIVE_HIGH ? LOW : HIGH;
 
 // ---------------- Timing ----------------
-const unsigned long CLAMP_TRAVEL_MS = 900;
-const unsigned long HEATER_TRAVEL_MS = 1200;
-const unsigned long MOLD_TRAVEL_MS = 1200;
-const unsigned long PLUG_TRAVEL_MS = 900;
-const unsigned long ROLLER_TRAVEL_MS = 900;
+// DRY RUN: every step is timed (no limit switches, no TEMP_READY signal).
+const unsigned long CLAMP_TRAVEL_MS = 30000;
+const unsigned long HEATER_TRAVEL_MS = 30000;
+const unsigned long MOLD_TRAVEL_MS = 30000;
+const unsigned long PLUG_TRAVEL_MS = 30000;
+const unsigned long ROLLER_TRAVEL_MS = 30000;
+const unsigned long DRY_SOAK_TIME = 30000;
+const unsigned long DRY_RELEASE_TIME = 30000;
 
 const unsigned long SOAK_TIME = 5000;
-const unsigned long MOVE_TIMEOUT = 5000;
+// PRODUCTION: a move that has not reached its limit switch within 30 s is a fault.
+const unsigned long MOVE_TIMEOUT = 30000;   // clamp, heater, mold, plug
+const unsigned long FEED_TIMEOUT = 60000;   // roller feed
 const unsigned long HEAT_TIMEOUT = 300000;
 const unsigned long RELEASE_TIME = 1000;
 const unsigned long HEATER_SETTLE = 1000;
@@ -108,6 +114,8 @@ const byte ST_FAULT = 16;
 const byte ST_POWER_RECOVERY = 17;
 const byte ST_PLUG_DOWN = 18;
 const byte ST_PLUG_UP = 19;
+const byte ST_FEED = 20;
+const byte ST_CLAMP_OPEN = 21;
 
 // ---------------- Fault codes ----------------
 const byte F_NONE = 0;
@@ -125,6 +133,8 @@ const byte F_HMI_ESTOP = 11;
 const byte F_PLUG_DOWN = 12;
 const byte F_PLUG_UP = 13;
 const byte F_PLUG_NOT_UP = 14;
+const byte F_CLAMP_OPEN = 15;
+const byte F_MOLD_NOT_DOWN = 16;
 
 // ---------------- Machine mode ----------------
 enum Mode : byte {
@@ -143,6 +153,7 @@ unsigned long settleStart = 0;
 
 bool soaking = false;
 bool settling = false;
+bool feedArmed = false;
 
 // ---------------- Inputs ----------------
 #define N_IN 14
@@ -221,7 +232,7 @@ void updateInputs(unsigned long now) {
 }
 
 // ---------------- Outputs ----------------
-#define N_OUT 11
+#define N_OUT 12
 
 const byte OUT_PIN[N_OUT] = {
   CLAMP_SOL,
@@ -234,7 +245,8 @@ const byte OUT_PIN[N_OUT] = {
   RELEASE_SOL,
   ALARM_BUZZER,
   PLUG_SOL,
-  ROLLER_MOTOR
+  ROLLER_MOTOR,
+  CLAMP_OPEN_SOL
 };
 
 void relay(byte pin, bool on) {
@@ -313,10 +325,6 @@ uint32_t pSequence = 0;
 int pSlots() {
   return (EEPROM.length() - P_BASE) / sizeof(PersistRecord);
 }
-
-// IMPORTANT:
-// Byte-pointer arguments prevent Arduino auto-generated prototypes
-// from referring to PersistRecord before its declaration.
 
 uint8_t recordCrcBytes(const uint8_t *b) {
   uint8_t c = 0xA7;
@@ -424,9 +432,9 @@ bool hmiEstop = false;
 bool statusNow = false;
 
 bool modeLocked = false;
-bool modeChosen = false;   // machine waits at HOME until the HMI picks a mode
+bool modeChosen = false;
 
-void enterState(byte s);   // forward declaration (used by handleHmi)
+void enterState(byte s);
 
 // ---------------- HMI command handler ----------------
 void handleHmi(char *cmd) {
@@ -443,12 +451,9 @@ void handleHmi(char *cmd) {
     statusNow = true;
   }
   else if (!strncmp(cmd, "TEMP,", 5)) {
-    // No temperature control in this controller: the external temperature
-    // controller decides when TEMP_READY_SIGNAL is active.
     Serial.println("E,TEMP,EXTERNAL");
   }
   else if (!strcmp(cmd, "SHUTDOWN_CONFIRM")) {
-    // HMI app is closing. The machine keeps its current state; use STOP/E-STOP.
     Serial.println("E,SHUTDOWN,OK");
   }
   else if (!strncmp(cmd, "MODE,", 5)) {
@@ -628,6 +633,7 @@ void enterState(byte s) {
   stateStart = millis();
   soaking = false;
   settling = false;
+  feedArmed = false;
 }
 
 void faultStop(byte code) {
@@ -644,8 +650,8 @@ void faultStop(byte code) {
 
 // ---------------- HOME helpers ----------------
 bool isHome() {
-  return active(IN_CLAMP_CLOSED) && active(IN_HEATER_IN) &&
-         active(IN_PLUG_UP);
+  return active(IN_PLUG_UP) && active(IN_HEATER_OUT) &&
+         active(IN_MOLD_DOWN) && active(IN_CLAMP_OPEN);
 }
 
 bool travelDone(unsigned long duration) {
@@ -698,43 +704,49 @@ void setup() {
 
 // ---------------- State: HOME ----------------
 void handleHome(unsigned long now, unsigned long el, bool startEdge) {
-  allOutputsOff();   // plug relay OFF = plug UP
+  allOutputsOff();
 
-  if (!modeChosen) return;   // wait for the HMI to pick a mode
+  if (!modeChosen) return;
 
-  // Clamp closed first, then heater in, then plug up.
   if (machineMode == MODE_DRYRUN) {
-    if (el < CLAMP_TRAVEL_MS) {
-      relay(CLAMP_SOL, true);
+    if (el < HEATER_TRAVEL_MS) {
+      relay(HEATER_MOVE_OUT, true);
     }
-    else if (el < CLAMP_TRAVEL_MS + HEATER_TRAVEL_MS) {
-      relay(HEATER_MOVE_IN, true);
+    else if (el < HEATER_TRAVEL_MS + MOLD_TRAVEL_MS) {
+      relay(MOLD_DOWN_SOL, true);
+    }
+    else if (el < HEATER_TRAVEL_MS + MOLD_TRAVEL_MS + CLAMP_TRAVEL_MS) {
+      relay(CLAMP_OPEN_SOL, true);
     }
     else {
       enterState(ST_READY);
     }
   }
   else {
-    // v11: plug must be UP before anything else moves. After a STOP during
-    // PLUG DOWN / FORMING the plug is still retracting, and the heater must
-    // not travel IN underneath it.
     if (!active(IN_PLUG_UP)) {
       if (el > MOVE_TIMEOUT) {
         faultStop(F_PLUG_NOT_UP);
       }
     }
-    else if (!active(IN_CLAMP_CLOSED)) {
-      relay(CLAMP_SOL, true);
+    else if (!active(IN_HEATER_OUT)) {
+      relay(HEATER_MOVE_OUT, true);
 
       if (el > 2 * MOVE_TIMEOUT) {
-        faultStop(F_CLAMP);
+        faultStop(F_HEATER_OUT);
       }
     }
-    else if (!active(IN_HEATER_IN)) {
-      relay(HEATER_MOVE_IN, true);
+    else if (!active(IN_MOLD_DOWN)) {
+      relay(MOLD_DOWN_SOL, true);
 
       if (el > 3 * MOVE_TIMEOUT) {
-        faultStop(F_HEATER_IN);
+        faultStop(F_MOLD_DOWN);
+      }
+    }
+    else if (!active(IN_CLAMP_OPEN)) {
+      relay(CLAMP_OPEN_SOL, true);
+
+      if (el > 4 * MOVE_TIMEOUT) {
+        faultStop(F_CLAMP_OPEN);
       }
     }
     else {
@@ -773,8 +785,33 @@ void handleReady(unsigned long now, unsigned long el, bool startEdge) {
     else {
       modeLocked = true;
       runFlag(true);
-      enterState(ST_CLAMP_SHEET);
+      enterState(ST_FEED);
     }
+  }
+
+  return;
+}
+
+// ---------------- State: FEED (roller motor) ----------------
+void handleFeed(unsigned long now, unsigned long el, bool startEdge) {
+  if (machineMode == MODE_PRODUCTION && !active(IN_CLAMP_OPEN)) {
+    faultStop(F_CLAMP_OPEN);
+    return;
+  }
+
+  relay(ROLLER_MOTOR, true);
+
+  if (!active(IN_ROLLER)) {
+    feedArmed = true;
+  }
+
+  if ((machineMode == MODE_DRYRUN && travelDone(ROLLER_TRAVEL_MS)) ||
+      (machineMode == MODE_PRODUCTION && feedArmed && active(IN_ROLLER))) {
+    relay(ROLLER_MOTOR, false);
+    enterState(ST_CLAMP_SHEET);
+  }
+  else if (el > FEED_TIMEOUT) {
+    faultStop(F_ROLLER);
   }
 
   return;
@@ -815,7 +852,7 @@ void handleHeaterPosition(unsigned long now, unsigned long el, bool startEdge) {
 // ---------------- State: HEATING ----------------
 void handleHeating(unsigned long now, unsigned long el, bool startEdge) {
   if (machineMode == MODE_DRYRUN) {
-    if (el >= SOAK_TIME) {
+    if (el >= DRY_SOAK_TIME) {
       enterState(ST_HEATER_RETRACT);
     }
   }
@@ -989,23 +1026,27 @@ void handleMoldDown(unsigned long now, unsigned long el, bool startEdge) {
 void handleRelease(unsigned long now, unsigned long el, bool startEdge) {
   relay(RELEASE_SOL, true);
 
-  if (el >= RELEASE_TIME) {
+  if (el >= (machineMode == MODE_DRYRUN ? DRY_RELEASE_TIME : RELEASE_TIME)) {
     relay(RELEASE_SOL, false);
-    enterState(ST_PULLING);
+    enterState(ST_CLAMP_OPEN);
   }
 
   return;
 }
 
-// ---------------- State: PULLING ----------------
-void handlePulling(unsigned long now, unsigned long el, bool startEdge) {
-  relay(ROLLER_MOTOR, true);
+// ---------------- State: CLAMP OPEN ----------------
+void handleClampOpen(unsigned long now, unsigned long el, bool startEdge) {
+  if (machineMode == MODE_PRODUCTION && !active(IN_MOLD_DOWN)) {
+    faultStop(F_MOLD_NOT_DOWN);
+    return;
+  }
 
-  if ((machineMode == MODE_DRYRUN && travelDone(ROLLER_TRAVEL_MS)) ||
-      (machineMode == MODE_PRODUCTION && active(IN_ROLLER))) {
-    relay(ROLLER_MOTOR, false);
+  relay(CLAMP_OPEN_SOL, true);
 
-    // v11: only real production cycles are counted and saved.
+  if ((machineMode == MODE_DRYRUN && travelDone(CLAMP_TRAVEL_MS)) ||
+      (machineMode == MODE_PRODUCTION && active(IN_CLAMP_OPEN))) {
+    relay(CLAMP_OPEN_SOL, false);
+
     if (machineMode == MODE_PRODUCTION) {
       completedCycles++;
       completedPieces += piecesPerCycle;
@@ -1024,7 +1065,7 @@ void handlePulling(unsigned long now, unsigned long el, bool startEdge) {
     }
   }
   else if (el > MOVE_TIMEOUT) {
-    faultStop(F_ROLLER);
+    faultStop(F_CLAMP_OPEN);
   }
 
   return;
@@ -1032,35 +1073,10 @@ void handlePulling(unsigned long now, unsigned long el, bool startEdge) {
 
 // ---------------- State: CYCLE DONE ----------------
 void handleCycleDone(unsigned long now, unsigned long el, bool startEdge) {
-  // Heater power is already off. Return heater IN and keep clamp closed.
-  relay(CLAMP_SOL, true);
-
-  bool clampDone =
-    (machineMode == MODE_DRYRUN ? el >= CLAMP_TRAVEL_MS :
-                                  active(IN_CLAMP_CLOSED));
-
-  if (clampDone) {
-    relay(CLAMP_SOL, false);
-    relay(HEATER_MOVE_IN, true);
-  }
-
-  bool heaterDone =
-    (machineMode == MODE_DRYRUN ?
-       el >= CLAMP_TRAVEL_MS + HEATER_TRAVEL_MS :
-       active(IN_HEATER_IN));
-
-  if (clampDone && heaterDone) {
-    relay(HEATER_MOVE_IN, false);
-    relay(CLAMP_SOL, false);
-
-    if (el >= DONE_DWELL) {
-      runFlag(false);
-      modeLocked = false;
-      enterState(ST_READY);
-    }
-  }
-  else if (el > 2 * MOVE_TIMEOUT) {
-    faultStop(F_HEATER_IN);
+  if (el >= DONE_DWELL) {
+    runFlag(false);
+    modeLocked = false;
+    enterState(ST_READY);
   }
 
   return;
@@ -1089,7 +1105,6 @@ void loop() {
     hmiStart = false;
   }
 
-  // Hardware E-stop must independently remove hazardous power.
   if (active(IN_ESTOP)) {
     if (state != ST_FAULT && state != ST_POWER_RECOVERY) {
       faultStop(F_ESTOP);
@@ -1133,85 +1148,25 @@ void loop() {
 
   unsigned long el = now - stateStart;
 
-  switch (state) {
-    case ST_HOME:
-      handleHome(now, el, startEdge);
-      break;
-
-    case ST_READY:
-      handleReady(now, el, startEdge);
-      break;
-
-    case ST_CLAMP_SHEET:
-      handleClampSheet(now, el, startEdge);
-      break;
-
-    case ST_HEATER_POSITION:
-      handleHeaterPosition(now, el, startEdge);
-      break;
-
-    case ST_HEATING:
-      handleHeating(now, el, startEdge);
-      break;
-
-    case ST_HEATER_RETRACT:
-      handleHeaterRetract(now, el, startEdge);
-      break;
-
-    case ST_MOLD_UP:
-      handleMoldUp(now, el, startEdge);
-      break;
-
-    case ST_MOLD_UP_CONFIRM:
-      handleMoldUpConfirm(now, el, startEdge);
-      break;
-
-    case ST_PLUG_DOWN:
-      handlePlugDown(now, el, startEdge);
-      break;
-
-    case ST_VACUUM_ON:
-      handleVacuumOn(now, el, startEdge);
-      break;
-
-    case ST_FORMING:
-      handleForming(now, el, startEdge);
-      break;
-
-    case ST_PLUG_UP:
-      handlePlugUp(now, el, startEdge);
-      break;
-
-    case ST_VACUUM_OFF:
-      handleVacuumOff(now, el, startEdge);
-      break;
-
-    case ST_COOLING:
-      handleCooling(now, el, startEdge);
-      break;
-
-    case ST_MOLD_DOWN:
-      handleMoldDown(now, el, startEdge);
-      break;
-
-    case ST_RELEASE:
-      handleRelease(now, el, startEdge);
-      break;
-
-    case ST_PULLING:
-      handlePulling(now, el, startEdge);
-      break;
-
-    case ST_CYCLE_DONE:
-      handleCycleDone(now, el, startEdge);
-      break;
-
-    case ST_FAULT:
-      handleFault(now, el, startEdge);
-      break;
-
-    case ST_POWER_RECOVERY:
-      handleFault(now, el, startEdge);
-      break;
-  }
+  // if/else instead of switch (switch failed on the real Mega).
+  if (state == ST_HOME) handleHome(now, el, startEdge);
+  else if (state == ST_READY) handleReady(now, el, startEdge);
+  else if (state == ST_FEED) handleFeed(now, el, startEdge);
+  else if (state == ST_CLAMP_SHEET) handleClampSheet(now, el, startEdge);
+  else if (state == ST_HEATER_POSITION) handleHeaterPosition(now, el, startEdge);
+  else if (state == ST_HEATING) handleHeating(now, el, startEdge);
+  else if (state == ST_HEATER_RETRACT) handleHeaterRetract(now, el, startEdge);
+  else if (state == ST_MOLD_UP) handleMoldUp(now, el, startEdge);
+  else if (state == ST_MOLD_UP_CONFIRM) handleMoldUpConfirm(now, el, startEdge);
+  else if (state == ST_PLUG_DOWN) handlePlugDown(now, el, startEdge);
+  else if (state == ST_VACUUM_ON) handleVacuumOn(now, el, startEdge);
+  else if (state == ST_FORMING) handleForming(now, el, startEdge);
+  else if (state == ST_PLUG_UP) handlePlugUp(now, el, startEdge);
+  else if (state == ST_VACUUM_OFF) handleVacuumOff(now, el, startEdge);
+  else if (state == ST_COOLING) handleCooling(now, el, startEdge);
+  else if (state == ST_MOLD_DOWN) handleMoldDown(now, el, startEdge);
+  else if (state == ST_RELEASE) handleRelease(now, el, startEdge);
+  else if (state == ST_CLAMP_OPEN) handleClampOpen(now, el, startEdge);
+  else if (state == ST_CYCLE_DONE) handleCycleDone(now, el, startEdge);
+  else handleFault(now, el, startEdge);
 }

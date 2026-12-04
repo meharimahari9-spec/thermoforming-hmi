@@ -463,6 +463,17 @@ setInterval(()=>{
 let prevLog=[];try{prevLog=JSON.parse(localStorage.getItem('usbLog')||'[]')}catch(e){}
 let dl=[];
 let connecting=false,lastErr='',usbSince=0,connTimer=null,firstData=false,autoTries=0;const T0=Date.now();
+/* v12.2: open WITHOUT DTR so plugging the phone in does not reset the Mega mid-cycle.
+   If no data arrives, the next try uses DTR again (some boards need it). */
+let useDtr=false;
+/* v12.2: keep the screen on while the HMI is open */
+let wakeLockObj=null;
+function keepAwake(){
+ try{if(window.plugins&&window.plugins.insomnia){window.plugins.insomnia.keepAwake();return}}catch(e){}
+ try{if(navigator.wakeLock&&!wakeLockObj)navigator.wakeLock.request('screen').then(l=>{wakeLockObj=l;l.addEventListener('release',()=>{wakeLockObj=null})}).catch(()=>{})}catch(e){}
+}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')keepAwake()});
+document.addEventListener('resume',keepAwake,false);
 function dlog(t){
  dl.push(new Date().toLocaleTimeString()+'  '+t);
  if(dl.length>14)dl.shift();
@@ -498,8 +509,9 @@ function usbConnect(drv){
  try{
   reqPerm(opts,()=>{
    dlog('STEP 2 permission ok');
-   dlog('STEP 3 open 9600');
-   serial.open({baudRate:9600,dtr:true,rts:true},()=>{
+   dlog('STEP 3 open 9600 dtr='+useDtr);
+   serial.open({baudRate:9600,dtr:useDtr,rts:useDtr},()=>{
+    keepAwake();
     connecting=false;clearTimeout(connTimer);usb=true;usbSince=Date.now();
     dlog('STEP 4 port open');
     $('usbTxt').textContent='USB';$('usbDot').style.background='var(--go)';
@@ -533,6 +545,7 @@ function usbDiag(){
 $('usbChip').onclick=usbDiag;
 document.addEventListener('deviceready',()=>{
  dlog('deviceready');
+ keepAwake();
  if(crashed){
   const last=prevLog[prevLog.length-1].replace(/^.*?(STEP)/,'$1');
   $('msg').style.display='block';$('msg').style.background='#6a1f2b';
@@ -540,7 +553,7 @@ document.addEventListener('deviceready',()=>{
  }else setTimeout(usbConnect,1500);
 },false);
 setInterval(()=>{
- if(usb&&!live&&Date.now()-usbSince>8000){usb=false;firstData=false;dlog('no data from the Mega');try{serial.close(()=>{},()=>{})}catch(e){}}
+ if(usb&&!live&&Date.now()-usbSince>8000){usb=false;firstData=false;useDtr=!useDtr;dlog('no data from the Mega');try{serial.close(()=>{},()=>{})}catch(e){}}
  ensureSerial();
  if(!crashed&&!usb&&!connecting&&window.serial&&autoTries<3&&Date.now()-T0>8000){autoTries++;usbConnect()}
 },10000);

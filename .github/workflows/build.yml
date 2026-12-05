@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'pharmacy.html'
+      - 'pharmacy_icon.png'
       - '.github/workflows/danait-glow.yml'
   workflow_dispatch:
 
@@ -46,35 +47,34 @@ jobs:
       - name: Create app project
         run: |
           cordova create dg com.danaitglow.pharmacy "Danait Glow"
-          rm -rf dg/www && mkdir -p dg/www dg/res
+          rm -rf dg/www && mkdir -p dg/www
           cp pharmacy.html dg/www/index.html
           grep -q 'cordova.js' dg/www/index.html || sed -i 's#</head>#<script src="cordova.js"></script></head>#' dg/www/index.html
 
-      - name: Make app icon
+      - name: Make app icon from pharmacy_icon.png
         run: |
+          sed -i 's#</widget>#    <preference name="Orientation" value="portrait" />\n    <preference name="AndroidWindowSplashScreenBackground" value="\#a63dff" />\n</widget>#' dg/config.xml
+          if [ ! -f pharmacy_icon.png ]; then echo "pharmacy_icon.png not found, default icon kept"; exit 0; fi
           python -m pip install --quiet pillow
           python - <<'PY'
-          from PIL import Image, ImageDraw
-          S = 1024
-          a, b, c = (255, 61, 139), (166, 61, 255), (255, 149, 51)
-          im = Image.new('RGB', (S, S)); px = im.load()
-          for y in range(S):
-              for x in range(S):
-                  t = (x + y) / (2 * S)
-                  if t < .52:
-                      u = t / .52; col = tuple(int(a[i] + (b[i] - a[i]) * u) for i in range(3))
-                  else:
-                      u = (t - .52) / .48; col = tuple(int(b[i] + (c[i] - b[i]) * u) for i in range(3))
-                  px[x, y] = col
-          d = ImageDraw.Draw(im)
-          d.rounded_rectangle((322, 300, 702, 830), radius=90, fill='white')
-          d.rounded_rectangle((382, 190, 642, 320), radius=36, fill='white')
-          d.rectangle((322, 470, 702, 660), fill=a)
-          d.rounded_rectangle((482, 500, 542, 630), radius=14, fill='white')
-          d.rounded_rectangle((447, 535, 577, 595), radius=14, fill='white')
-          im.save('dg/res/icon.png')
+          from PIL import Image
+          import os
+          src = Image.open('pharmacy_icon.png').convert('RGBA')
+          out = 'dg/res/icon/android'
+          os.makedirs(out, exist_ok=True)
+          dens = {'mdpi': 1, 'hdpi': 1.5, 'xhdpi': 2, 'xxhdpi': 3, 'xxxhdpi': 4}
+          for name, k in dens.items():
+              s = int(108 * k)
+              src.resize((s, s), Image.LANCZOS).save(out + '/bg-' + name + '.png')
+              Image.new('RGBA', (s, s), (0, 0, 0, 0)).save(out + '/fg-' + name + '.png')
+              n = int(48 * k)
+              src.resize((n, n), Image.LANCZOS).save(out + '/legacy-' + name + '.png')
           PY
-          sed -i 's#</widget>#    <icon src="res/icon.png" />\n    <preference name="Orientation" value="portrait" />\n    <preference name="AndroidWindowSplashScreenAnimatedIcon" value="res/icon.png" />\n    <preference name="AndroidWindowSplashScreenBackground" value="\#a63dff" />\n</widget>#' dg/config.xml
+          TAGS=""
+          for d in mdpi hdpi xhdpi xxhdpi xxxhdpi; do
+            TAGS="$TAGS<icon density=\"$d\" src=\"res/icon/android/legacy-$d.png\" foreground=\"res/icon/android/fg-$d.png\" background=\"res/icon/android/bg-$d.png\" />"
+          done
+          sed -i "s#</widget>#<platform name=\"android\">$TAGS</platform>\n</widget>#" dg/config.xml
           cat dg/config.xml
 
       - name: Add Android platform and share plugin

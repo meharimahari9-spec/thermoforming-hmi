@@ -1,0 +1,15 @@
+<?xml version='1.0' encoding='utf-8'?>
+<widget id="com.gearem.materials" version="1.0.0" xmlns="http://www.w3.org/ns/widgets" xmlns:cdv="http://cordova.apache.org/ns/1.0">
+    <name>ጊር ማቴሪያል</name>
+    <description>Gear EM Engineering - material list and pricing</description>
+    <author>Gear EM Engineering</author>
+    <content src="index.html" />
+    <access origin="*" />
+    <allow-intent href="http://*/*" />
+    <allow-intent href="https://*/*" />
+    <icon src="res/icon.png" />
+    <preference name="AndroidWindowSplashScreenBackground" value="#1446D6" />
+    <preference name="StatusBarBackgroundColor" value="#1446D6" />
+    <preference name="BackgroundColor" value="0xff1446d6" />
+    <preference name="android-minSdkVersion" value="24" />
+</widget>

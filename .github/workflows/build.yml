@@ -4,6 +4,9 @@ on:
   push:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -22,16 +25,16 @@ jobs:
         with:
           node-version: '20'
 
-      - name: Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Android build tools
-        run: sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0"
-
       - name: Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
+
+      - name: Install Android SDK parts
+        run: |
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" "platform-tools" "platforms;android-34" "build-tools;34.0.0"
 
       - name: Install Cordova
         run: npm install -g cordova@12
@@ -41,26 +44,33 @@ jobs:
           shopt -s nocaseglob nullglob
           SRC=.
           [ -d gear-app ] && SRC=gear-app
-          HTML=$(ls "$SRC"/index*.html | head -n 1)
-          CONFIG=$(ls "$SRC"/config*.xml | head -n 1)
-          ICON=$(ls "$SRC"/icon*.png | head -n 1)
-          LOGO=$(ls "$SRC"/logo*.png | head -n 1)
-          echo "html=$HTML  config=$CONFIG  icon=$ICON  logo=$LOGO"
+          pick() { if [ -f "$SRC/$1.$2" ]; then echo "$SRC/$1.$2"; else ls -v "$SRC"/$1*.$2 2>/dev/null | tail -n 1; fi; }
+          HTML=$(pick index html)
+          CONFIG=$(pick config xml)
+          ICON=$(pick icon png)
+          LOGO=$(pick logo png)
+          echo "Using: $HTML | $CONFIG | $ICON | $LOGO"
           if [ -z "$HTML" ] || [ -z "$CONFIG" ] || [ -z "$ICON" ]; then
             echo "Missing index.html, config.xml or icon.png"; exit 1
           fi
           cordova create build com.gearem.materials "Gear Materials"
           cp "$CONFIG" build/config.xml
-          rm -rf build/www/*
+          rm -rf build/www && mkdir build/www
           cp "$HTML" build/www/index.html
-          [ -n "$LOGO" ] && cp "$LOGO" build/www/logo.png
+          grep -q 'cordova.js' build/www/index.html || sed -i 's#</head>#<script src="cordova.js"></script></head>#' build/www/index.html
+          if [ -n "$LOGO" ]; then cp "$LOGO" build/www/logo.png; fi
           mkdir -p build/res
           cp "$ICON" build/res/icon.png
+
+      - name: Add Android and the share plugin
+        working-directory: build
+        run: |
+          cordova platform add android@13
+          cordova plugin add cordova-plugin-x-socialsharing
 
       - name: Build the APK
         working-directory: build
         run: |
-          cordova platform add android@13
           cordova build android --debug
           cp platforms/android/app/build/outputs/apk/debug/app-debug.apk ../Gear-Materials.apk
 
@@ -69,3 +79,10 @@ jobs:
         with:
           name: Gear-Materials-APK
           path: Gear-Materials.apk
+
+      - name: Publish release (easy phone download)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete gear-latest --yes --cleanup-tag || true
+          gh release create gear-latest Gear-Materials.apk --title "Gear Materials APK" --notes "Latest build of the Gear EM Engineering material and pricing app."
